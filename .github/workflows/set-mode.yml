@@ -1,0 +1,269 @@
+# 止める・再開の切り替え（手で動かすだけ）。main の mode.txt と mode-req.txt を書き換える commit で切り替える
+# 依頼の番号はこの workflow の実行の番号（github.run_number）。赤く出た依頼は、新しく依頼せずに、その実行をやり直す（README）
+# このファイルの名前を変えない・消して足し直さない（直す時は同じファイルを書き換える）
+# workflow の一番上には組（concurrency）を置かない。switch の仕事だけを組 board-mode に入れる
+# 部品の版はコミットの番号で固定（タグは右の注記）
+name: set-mode
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "normal（再開）か stopped（止める）"
+        type: choice
+        required: true
+        options:
+          - normal
+          - stopped
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BOARD_BASE_URL: https://oedjed.github.io/plapla-board
+
+jobs:
+  switch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write
+    concurrency:
+      group: board-mode
+      cancel-in-progress: false
+      queue: max
+    outputs:
+      ep: ${{ steps.sw.outputs.ep }}
+      commit: ${{ steps.sw.outputs.commit }}
+      run_id: ${{ steps.dispatch.outputs.run_id }}
+    steps:
+      - name: この workflow の門番
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "門番: main の枝ではない（${GITHUB_REF}）。何も書かない"; exit 1; fi
+          run_wf="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)" || { echo "門番: この実行の workflow を読めない。何も書かない"; exit 1; }
+          cur_wf="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/set-mode.yml" --jq .id)" || { echo "門番: 今の set-mode.yml を読めない。何も書かない"; exit 1; }
+          case "$run_wf" in '' | *[!0-9]* | 0*) echo "門番: この実行の workflow の id が読めない"; exit 1 ;; esac
+          case "$cur_wf" in '' | *[!0-9]* | 0*) echo "門番: 今の set-mode.yml の id が読めない"; exit 1 ;; esac
+          if [ "$run_wf" != "$cur_wf" ]; then
+            echo "前の set-mode.yml の依頼（名前を変えた・消して足し直した疑い）。何も書かない。止めて Satoru に報告"
+            exit 1
+          fi
+          echo "tag=$run_wf" >> "$GITHUB_OUTPUT"
+          echo "tag=$run_wf"
+
+      - name: 入力を見る
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          case "$MODE" in
+            normal | stopped) ;;
+            *) echo "入力の mode が normal でも stopped でもない"; exit 1 ;;
+          esac
+
+      - name: main を checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: 切り替えの台本を流す
+        id: sw
+        env:
+          MODE: ${{ inputs.mode }}
+          TAG: ${{ steps.gate.outputs.tag }}
+        run: |
+          set +e
+          out="$(SWITCH_ATTEMPT="$GITHUB_RUN_ATTEMPT" bash ops/switch-mode.sh "$MODE" "$GITHUB_RUN_NUMBER" "$TAG")"
+          rc=$?
+          set -e
+          printf '%s\n' "$out"
+          last="$(printf '%s\n' "$out" | tail -n 1)"
+          word="${last%% *}"
+          case "$word" in
+            applied | superseded | not-applied | unknown | conflict | foreign) ;;
+            *) word=none ;;
+          esac
+          echo "switch: req=$GITHUB_RUN_NUMBER mode=$MODE attempt=$GITHUB_RUN_ATTEMPT tag=$TAG result=$word"
+          stalled="切り替えの台本が途中で止まった。入ったか分からない。理由を見て、この実行をやり直す（新しく依頼しない）"
+          case "$rc:$word" in
+            0:applied)
+              if [[ ! "$last" =~ ^applied\ ([1-9][0-9]*)\ ([0-9a-f]{40})$ ]]; then echo "$stalled"; exit 1; fi
+              echo "ep=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+              echo "commit=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+              ;;
+            3:superseded)
+              echo "後の依頼 #${last#superseded } が先に入った。この依頼は使わない。やり直さない"
+              exit 1
+              ;;
+            1:not-applied)
+              echo "切り替えは入っていない（push はどれもはっきり断られたか、一度も push できなかった。最後に読み直した main の番号 ${last#not-applied } が、この依頼より小さい）。理由を見て直し、この実行をやり直す（新しく依頼しない）"
+              exit 1
+              ;;
+            4:unknown)
+              echo "切り替えが入ったか分からない（main を読めなかった、か、結果の分からない push があった、か、やり直しの回で前の回の push の結果が分からない。後から入りうる）。この実行をやり直す（新しく依頼しない。入っていれば、やり直しは同じ番号を読んで、何も書かずに公開へ進む）"
+              exit 1
+              ;;
+            5:conflict)
+              echo "異常（main の番号がこの依頼と同じなのに、mode が違う）。新しく依頼せずに、止めて調べる"
+              exit 1
+              ;;
+            6:foreign)
+              rest="${last#foreign }"
+              echo "異常（main の番号は、別の set-mode.yml〔名札 ${rest%% *}〕の依頼の物。名前を変えた・消して足し直した疑い）。何も書かず、公開も頼まない。後に頼んだ止めるも、この形では効かない。やり直さずに、すぐ Satoru に報告"
+              exit 1
+              ;;
+            *)
+              echo "$stalled"
+              exit 1
+              ;;
+          esac
+
+      - name: 公開の実行を動かす
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          if [ "$MODE" = "stopped" ]; then wf=stop.yml; else wf=build.yml; fi
+          rid=""
+          i=1
+          while [ "$i" -le 3 ]; do
+            got="$(gh api -X POST -H 'X-GitHub-Api-Version: 2022-11-28' "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/dispatches" -f ref=main -F return_run_details=true --jq .workflow_run_id)" || got=""
+            case "$got" in
+              '' | *[!0-9]* | 0*) echo "公開の実行の番号を受け取れなかった（$i 回目）" ;;
+              *) rid="$got"; break ;;
+            esac
+            i=$((i + 1))
+            if [ "$i" -le 3 ]; then sleep "$((2 + RANDOM % 4))"; fi
+          done
+          if [ -z "$rid" ]; then
+            echo "切り替えは入った（main の mode.txt は ${MODE}・依頼 #${GITHUB_RUN_NUMBER}）。公開の実行の番号を受け取れなかった（実行が作られている事もある。次の定期の実行〔30 分ごと〕でも mode.txt のとおりに出る）。新しく切り替えを依頼しない。急ぐ時は、この実行をやり直す（switch は同じ番号を読んで何も書かずに、公開だけを頼み直す。後の依頼が入っていれば何もしない）"
+            exit 1
+          fi
+          echo "run_id=$rid" >> "$GITHUB_OUTPUT"
+          echo "switch: run_id=$rid"
+
+  verify:
+    needs: switch
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: この workflow の門番
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "門番: main の枝ではない（${GITHUB_REF}）"; exit 1; fi
+          run_wf="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)" || { echo "門番: この実行の workflow を読めない"; exit 1; }
+          cur_wf="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/set-mode.yml" --jq .id)" || { echo "門番: 今の set-mode.yml を読めない"; exit 1; }
+          case "$run_wf" in '' | *[!0-9]* | 0*) echo "門番: この実行の workflow の id が読めない"; exit 1 ;; esac
+          case "$cur_wf" in '' | *[!0-9]* | 0*) echo "門番: 今の set-mode.yml の id が読めない"; exit 1 ;; esac
+          if [ "$run_wf" != "$cur_wf" ]; then
+            echo "前の set-mode.yml の依頼（名前を変えた・消して足し直した疑い）。止めて Satoru に報告"
+            exit 1
+          fi
+          echo "tag=$run_wf" >> "$GITHUB_OUTPUT"
+          echo "tag=$run_wf"
+
+      - name: 公開を確かめる（30 秒おきに 70 回まで）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          TAG: ${{ steps.gate.outputs.tag }}
+          RUN_ID: ${{ needs.switch.outputs.run_id }}
+          EXPECTED_EP: ${{ needs.switch.outputs.ep }}
+        run: |
+          REQ="$GITHUB_RUN_NUMBER"
+          pos() { case "$1" in '' | *[!0-9]* | 0*) return 1 ;; esac; return 0; }
+          if ! pos "$RUN_ID" || ! pos "$EXPECTED_EP"; then echo "switch の出力（run_id・ep）が空か、形が違う"; exit 1; fi
+          case "$MODE" in normal) want_dis=false ;; stopped) want_dis=true ;; *) echo "入力の mode が違う"; exit 1 ;; esac
+
+          # ref の版から mode-req.txt と mode.txt を読む。R_TAG・R_NUM・R_MODE に入れる。読めない・形が違えば 1
+          read_at() {
+            local req md
+            req="$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/mode-req.txt?ref=$1" && printf x)" || return 1
+            md="$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/mode.txt?ref=$1" && printf x)" || return 1
+            req="${req%x}"; req="${req%$'\n'}"
+            md="${md%x}"; md="${md%$'\n'}"
+            [[ "$req" =~ ^(-|[1-9][0-9]*)\ (0|[1-9][0-9]*)$ ]] || return 1
+            R_TAG="${BASH_REMATCH[1]}"
+            R_NUM="${BASH_REMATCH[2]}"
+            if [ "$R_TAG" = "-" ] && [ "$R_NUM" != "0" ]; then return 1; fi
+            case "$md" in normal | stopped) R_MODE="$md" ;; *) return 1 ;; esac
+            return 0
+          }
+          # main の先頭の版を読み、その版から読む。読む直前と直後の時刻と値を 1 行出す
+          read_main() {
+            local label="$1" t0 t1 head rc=0
+            R_TAG=""; R_NUM=""; R_MODE=""
+            t0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            head="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" || head=""
+            t1="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            if [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then read_at "$head" || rc=1; else rc=1; fi
+            echo "verify-read $label i=$i: before=$t0 head=${head:-none} after=$t1 tag=${R_TAG:-none} req=${R_NUM:-none} mode=${R_MODE:-none}"
+            return "$rc"
+          }
+          foreign_main() { echo "異常（main の番号は、別の set-mode.yml〔名札 ${R_TAG}〕の依頼の物）。止めて Satoru に報告"; exit 1; }
+
+          i=1
+          while [ "$i" -le 70 ]; do
+            if [ "$i" -gt 1 ]; then sleep 30; fi
+            # ① main の同じ版から、名札・番号・mode を読む
+            if ! read_main 1; then i=$((i + 1)); continue; fi
+            if [ "$R_TAG" != "$TAG" ]; then foreign_main; fi
+            if [ "$R_NUM" -gt "$REQ" ]; then echo "後の依頼 #$R_NUM に置き換えられた。この依頼はやり直さない"; exit 1; fi
+            if [ "$R_NUM" -eq "$REQ" ] && [ "$R_MODE" != "$MODE" ]; then echo "異常（main の番号がこの依頼と同じなのに、mode が違う）。止めて調べる"; exit 1; fi
+
+            # ② 動かした公開の実行の状態
+            st="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '.status, .conclusion, .head_sha')" || { i=$((i + 1)); continue; }
+            status="$(printf '%s\n' "$st" | sed -n 1p)"
+            concl="$(printf '%s\n' "$st" | sed -n 2p)"
+            hsha="$(printf '%s\n' "$st" | sed -n 3p)"
+            echo "run i=$i: status=$status conclusion=$concl head_sha=$hsha"
+            if [ "$status" != "completed" ]; then i=$((i + 1)); continue; fi
+            if [ "$concl" != "success" ]; then
+              if ! read_main 2; then i=$((i + 1)); continue; fi
+              if [ "$R_TAG" != "$TAG" ]; then foreign_main; fi
+              if [ "$R_NUM" -gt "$REQ" ]; then echo "後の依頼 #$R_NUM に置き換えられた。この依頼はやり直さない"; exit 1; fi
+              echo "公開の実行 $RUN_ID が $concl で終わった。切り替えは入っている。Actions の画面で理由を見て直し、この実行をやり直す（新しく切り替えを依頼しない）"
+              exit 1
+            fi
+
+            # ③ その実行が出した版
+            if [[ ! "$hsha" =~ ^[0-9a-f]{40}$ ]] || ! read_at "$hsha"; then i=$((i + 1)); continue; fi
+            echo "run-version i=$i: head_sha=$hsha tag=$R_TAG req=$R_NUM mode=$R_MODE"
+            if [ "$R_TAG" != "$TAG" ]; then echo "異常（その実行は、別の set-mode.yml の依頼の版を出した）。止めて Satoru に報告"; exit 1; fi
+            if [ "$R_NUM" -gt "$REQ" ]; then echo "後の依頼 #$R_NUM に置き換えられた（その実行は後の依頼の版を出した）。この依頼はやり直さない"; exit 1; fi
+            if [ "$R_NUM" -lt "$REQ" ]; then echo "異常（その実行は切り替えの前の版を出した）。止めて調べる"; exit 1; fi
+            if [ "$R_MODE" != "$MODE" ]; then echo "異常（その実行が出した版の mode が、この依頼と違う）。止めて調べる"; exit 1; fi
+
+            # ④ Pages の feed.json
+            feed="$(curl -fsS --max-time 20 "$BOARD_BASE_URL/v1/feed.json?cb=$GITHUB_RUN_ID-$i")" || { echo "feed i=$i: 読めない"; i=$((i + 1)); continue; }
+            f_ep="$(printf '%s' "$feed" | jq -r '.ep')" || f_ep=""
+            f_dis="$(printf '%s' "$feed" | jq -r '.disabled')" || f_dis=""
+            echo "feed i=$i: ep=$f_ep disabled=$f_dis"
+            if ! pos "$f_ep" || [ "$f_ep" -lt "$EXPECTED_EP" ] || [ "$f_dis" != "$want_dis" ]; then i=$((i + 1)); continue; fi
+
+            # ⑤ 成功の直前に、main の名札・番号・mode をもう一度読む
+            if ! read_main 5; then i=$((i + 1)); continue; fi
+            if [ "$R_TAG" != "$TAG" ]; then foreign_main; fi
+            if [ "$R_NUM" -eq "$REQ" ] && [ "$R_MODE" = "$MODE" ]; then
+              echo "verify: ok run_id=$RUN_ID conclusion=$concl head_sha=$hsha expected_ep=$EXPECTED_EP read_ep=$f_ep disabled=$f_dis"
+              exit 0
+            fi
+            if [ "$R_NUM" -gt "$REQ" ]; then echo "公開はされたが、後の依頼 #$R_NUM に置き換えられた"; exit 1; fi
+            if [ "$R_NUM" -eq "$REQ" ]; then echo "異常（main の番号がこの依頼と同じなのに、mode が違う）。止めて調べる"; exit 1; fi
+            i=$((i + 1))
+          done
+          echo "公開を確かめられない（切り替えは入っている）。Actions の画面で実行 $RUN_ID を見て、要ればこの実行をやり直す（新しく切り替えを依頼しない）"
+          exit 1

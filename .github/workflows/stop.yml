@@ -1,0 +1,182 @@
+# 止めた時に出す物を出す（手で動かすだけ。mode.txt が stopped の版でだけ出す。Node・DB・控えを使わない）
+# 部品の版はコミットの番号で固定（タグは右の注記）
+name: stop
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: board-publish
+  cancel-in-progress: false
+  queue: max
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BOARD_BASE_URL: https://oedjed.github.io/plapla-board
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: 自分の門番
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "門番: main の枝ではない（${GITHUB_REF}）。出さない"; exit 1; fi
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then echo "門番: やり直し（$GITHUB_RUN_ATTEMPT 回目）では出さない"; exit 1; fi
+      - name: main の先頭が今回の版か
+        run: |
+          t0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          head="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)" || head=""
+          t1="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "head-check stop-guard: before=$t0 head=${head:-none} after=$t1 expected=$GITHUB_SHA"
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "main が先に進んだ（か、読めない）。古い実行なので出さない"; exit 1; fi
+      - name: main を checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: mode.txt が stopped か
+        run: |
+          if [ ! -f mode.txt ]; then echo "mode.txt が無い。先に set-mode.yml で stopped にしてください"; exit 1; fi
+          m="$(cat mode.txt; printf x)"; m="${m%x}"; m="${m%$'\n'}"
+          if [ "$m" != "stopped" ]; then echo "mode.txt が stopped でない。先に set-mode.yml で stopped にしてください"; exit 1; fi
+
+  assemble:
+    needs: guard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      ts: ${{ steps.stopped.outputs.ts }}
+      ep: ${{ steps.stopped.outputs.ep }}
+      blank_sha: ${{ steps.stopped.outputs.blank_sha }}
+      atlas_sha: ${{ steps.stopped.outputs.atlas_sha }}
+      poster_sha: ${{ steps.stopped.outputs.poster_sha }}
+    steps:
+      - name: 自分の門番
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "門番: main の枝ではない（${GITHUB_REF}）。出さない"; exit 1; fi
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then echo "門番: やり直し（$GITHUB_RUN_ATTEMPT 回目）では出さない"; exit 1; fi
+      - name: main を checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 履歴が浅くない・mode.txt が stopped
+        run: |
+          shallow="$(git rev-parse --is-shallow-repository)"
+          if [ "$shallow" != "false" ]; then echo "履歴が浅い（${shallow}）。ep を数えられない"; exit 1; fi
+          if [ ! -f mode.txt ]; then echo "mode.txt が無い"; exit 1; fi
+          m="$(cat mode.txt; printf x)"; m="${m%x}"; m="${m%$'\n'}"
+          if [ "$m" != "stopped" ]; then echo "mode.txt が stopped でない。出さない"; exit 1; fi
+      - name: 止めた物を組む
+        id: stopped
+        run: |
+          ep="$(git rev-list --count HEAD)"
+          case "$ep" in '' | *[!0-9]* | 0*) echo "ep が正の整数でない（${ep}）"; exit 1 ;; esac
+          bash stopped/assemble.sh dist "$ep"
+      - name: 出す物を上げる
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: dist
+          retention-days: 1
+
+  deploy:
+    needs: assemble
+    if: ${{ !cancelled() && needs.assemble.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
+      - name: 自分の門番
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "門番: main の枝ではない（${GITHUB_REF}）。出さない"; exit 1; fi
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then echo "門番: やり直し（$GITHUB_RUN_ATTEMPT 回目）では出さない"; exit 1; fi
+      - name: main の先頭・渡された値・時刻を見る
+        env:
+          TS: ${{ needs.assemble.outputs.ts }}
+          EP: ${{ needs.assemble.outputs.ep }}
+          BLANK_SHA: ${{ needs.assemble.outputs.blank_sha }}
+          ATLAS_SHA: ${{ needs.assemble.outputs.atlas_sha }}
+          POSTER_SHA: ${{ needs.assemble.outputs.poster_sha }}
+        run: |
+          t0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          head="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)" || head=""
+          t1="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "head-check stop-deploy: before=$t0 head=${head:-none} after=$t1 expected=$GITHUB_SHA"
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "main が先に進んだ（か、読めない）。出さない"; exit 1; fi
+          pos() { case "$1" in '' | *[!0-9]* | 0*) return 1 ;; esac; return 0; }
+          h64() { [[ "$1" =~ ^[0-9a-f]{64}$ ]]; }
+          if ! pos "$TS" || ! pos "$EP"; then echo "ts か ep が正の整数でない"; exit 1; fi
+          if ! h64 "$BLANK_SHA" || ! h64 "$ATLAS_SHA" || ! h64 "$POSTER_SHA"; then echo "止めた物の印が空か、形が違う"; exit 1; fi
+          now="$(date +%s)"
+          d=$((now - TS))
+          echo "age: now=$now ts=$TS diff=$d"
+          if [ "$d" -lt -60 ] || [ "$d" -gt 1200 ]; then echo "作った時刻が、1 分先から 20 分前までの間にない。出さない（stop.yml をもう一度流す）"; exit 1; fi
+      - name: Pages に出す
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: 出た物の確かめ
+        env:
+          TS: ${{ needs.assemble.outputs.ts }}
+          EP: ${{ needs.assemble.outputs.ep }}
+          BLANK_SHA: ${{ needs.assemble.outputs.blank_sha }}
+          ATLAS_SHA: ${{ needs.assemble.outputs.atlas_sha }}
+          POSTER_SHA: ${{ needs.assemble.outputs.poster_sha }}
+        run: |
+          W="$RUNNER_TEMP/published"
+          mkdir -p "$W"
+          sha_of() { local s; s="$(shasum -a 256 "$1")"; printf '%s' "${s%% *}"; }
+          get() { curl -fsS --max-time 20 -o "$W/$2" "$BOARD_BASE_URL/v1/$1?cb=$GITHUB_RUN_ID-$i"; }
+          i=1
+          while [ "$i" -le 12 ]; do
+            if get status.json status.json && get feed.json feed.json; then
+              s_ts="$(jq -r '.ts' "$W/status.json")"; s_dis="$(jq -r '.disabled' "$W/status.json")"
+              f_ts="$(jq -r '.ts' "$W/feed.json")"; f_ep="$(jq -r '.ep' "$W/feed.json")"; f_dis="$(jq -r '.disabled' "$W/feed.json")"
+              echo "try $i: status.ts=$s_ts status.disabled=$s_dis feed.ts=$f_ts feed.ep=$f_ep feed.disabled=$f_dis"
+              if [ "$f_dis" = "true" ] && [ "$f_ts" = "$TS" ] && [ "$f_ep" = "$EP" ] && [ "$s_dis" = "true" ] && [ "$s_ts" = "$TS" ]; then
+                if get p/00.jpg p00.jpg && get p/63.jpg p63.jpg && get atlas.jpg atlas.jpg && get poster-ja.png poster-ja.png \
+                  && [ "$(sha_of "$W/p00.jpg")" = "$BLANK_SHA" ] && [ "$(sha_of "$W/p63.jpg")" = "$BLANK_SHA" ] \
+                  && [ "$(sha_of "$W/atlas.jpg")" = "$ATLAS_SHA" ] && [ "$(sha_of "$W/poster-ja.png")" = "$POSTER_SHA" ]; then
+                  echo "published stopped $EP $TS atlas=$ATLAS_SHA"
+                  exit 0
+                fi
+                echo "try $i: 止めた物の絵の印がまだ合わない"
+              fi
+            else
+              echo "try $i: まだ読めない"
+            fi
+            i=$((i + 1))
+            if [ "$i" -le 12 ]; then sleep 10; fi
+          done
+          echo "出た物が今回の物にならなかった"
+          exit 1
+
+  cleanup:
+    needs: [guard, assemble, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: この実行の保存物を消す
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --paginate --jq '.artifacts[].id')"
+          n=0
+          for id in $ids; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            n=$((n + 1))
+          done
+          left="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.total_count')"
+          echo "cleanup: deleted=$n left=$left"
+          if [ "$left" != "0" ]; then echo "保存物が残っている"; exit 1; fi

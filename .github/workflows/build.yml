@@ -1,0 +1,475 @@
+# ふだんの生成（30 分ごと・main への push・手で）。mode.txt が stopped の版では、止めた時に出す物を出す
+# 部品の版はコミットの番号で固定（タグは右の注記。読んだ所は gh api repos/actions/<名前>/releases/latest と commits/<タグ>）
+name: build
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      first_run:
+        description: "初回だけ true（state の枝がまだ無い時）"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: board-publish
+  cancel-in-progress: false
+  queue: max
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BOARD_BASE_URL: https://oedjed.github.io/plapla-board
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: 自分の門番
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "門番: main の枝ではない（${GITHUB_REF}）。出さない"; exit 1; fi
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then echo "門番: やり直し（$GITHUB_RUN_ATTEMPT 回目）では出さない"; exit 1; fi
+      - name: main の先頭が今回の版か
+        run: |
+          t0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          head="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)" || head=""
+          t1="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "head-check guard: before=$t0 head=${head:-none} after=$t1 expected=$GITHUB_SHA"
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "main が先に進んだ（か、読めない）。古い実行なので出さない"; exit 1; fi
+
+  build:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.stopped.outputs.mode || steps.gen.outputs.mode }}
+      ts: ${{ steps.stopped.outputs.ts || steps.gen.outputs.ts }}
+      ep: ${{ steps.ep.outputs.ep }}
+      state_sha: ${{ steps.state.outputs.state_sha }}
+      blank_sha: ${{ steps.stopped.outputs.blank_sha }}
+      poster_sha: ${{ steps.stopped.outputs.poster_sha }}
+      atlas_sha: ${{ steps.stopped.outputs.atlas_sha || steps.gen.outputs.atlas_sha }}
+      events_sha: ${{ steps.gen.outputs.events_sha }}
+      state_out_sha: ${{ steps.gen.outputs.state_out_sha }}
+    steps:
+      - name: ⓪ 自分の門番
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "門番: main の枝ではない（${GITHUB_REF}）。出さない"; exit 1; fi
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then echo "門番: やり直し（$GITHUB_RUN_ATTEMPT 回目）では出さない"; exit 1; fi
+
+      - name: ① main を checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: ① 順番の番号 ep を数える
+        id: ep
+        run: |
+          shallow="$(git rev-parse --is-shallow-repository)"
+          if [ "$shallow" != "false" ]; then echo "履歴が浅い（${shallow}）。ep を数えられない"; exit 1; fi
+          ep="$(git rev-list --count HEAD)"
+          case "$ep" in '' | *[!0-9]* | 0*) echo "ep が正の整数でない（${ep}）"; exit 1 ;; esac
+          echo "ep=$ep" >> "$GITHUB_OUTPUT"
+          echo "ep=$ep"
+
+      - name: ② mode.txt を見る
+        id: modecheck
+        run: |
+          if [ ! -f mode.txt ]; then echo "mode.txt が無い。ふだんの側へ進まない"; exit 1; fi
+          m="$(cat mode.txt; printf x)"; m="${m%x}"; m="${m%$'\n'}"
+          case "$m" in
+            stopped | normal) echo "read=$m" >> "$GITHUB_OUTPUT"; echo "mode.txt=$m" ;;
+            *) echo "mode.txt が normal でも stopped でもない。ふだんの側へ進まない"; exit 1 ;;
+          esac
+
+      - name: ② 止めた物を組む（mode.txt が stopped の時だけ）
+        id: stopped
+        if: steps.modecheck.outputs.read == 'stopped'
+        env:
+          EP: ${{ steps.ep.outputs.ep }}
+        run: |
+          bash stopped/assemble.sh dist "$EP"
+          echo "mode=stopped" >> "$GITHUB_OUTPUT"
+
+      - name: ③ state の枝を読む
+        id: state
+        if: steps.modecheck.outputs.read == 'normal'
+        env:
+          FIRST_RUN_INPUT: ${{ inputs.first_run && 'true' || 'false' }}
+        run: |
+          remote_state="$(git ls-remote origin refs/heads/state)"
+          if [ "$FIRST_RUN_INPUT" = "true" ]; then
+            if [ -n "$remote_state" ]; then echo "first_run なのに state の枝がもうある。初回は 1 回だけ"; exit 1; fi
+            echo "state_sha=" >> "$GITHUB_OUTPUT"
+            echo "first_run: 控えなしで始める"
+            exit 0
+          fi
+          if [ -z "$remote_state" ]; then
+            echo "控えがありません。一度も初回が成功していなければ first_run=true で動かす。前にあった枝なら作り直さずに調べる（README の「初回の控え」を見る）"
+            exit 1
+          fi
+          git fetch --no-tags origin +refs/heads/state:refs/remotes/origin/state
+          state_sha="$(git rev-parse refs/remotes/origin/state)"
+          git worktree add --detach _state "$state_sha"
+          echo "state_sha=$state_sha" >> "$GITHUB_OUTPUT"
+          echo "state_sha=$state_sha"
+
+      - name: ④ Node を用意する
+        if: steps.modecheck.outputs.read == 'normal'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: ④ npm ci・check・test
+        if: steps.modecheck.outputs.read == 'normal'
+        run: |
+          npm ci
+          npm run check
+          npm test
+
+      - name: ⑤ 生成
+        id: gen
+        if: steps.modecheck.outputs.read == 'normal'
+        env:
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          STATE_FILE: _state/state.json
+          FIRST_RUN: ${{ inputs.first_run && '1' || '' }}
+          BOARD_EP: ${{ steps.ep.outputs.ep }}
+        run: |
+          npm run build
+          echo "mode=normal" >> "$GITHUB_OUTPUT"
+
+      - name: ⑥ 上げる前の確かめ（recheck の 1 回目）
+        if: steps.modecheck.outputs.read == 'normal'
+        env:
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          STATE_FILE: state-out/state.json
+          EVENTS_FILE: state-out/events.json
+          BUILT_TS: ${{ steps.gen.outputs.ts }}
+        run: npm run recheck
+
+      - name: ⑥b main の先頭が今回の版か（控えを上げる前）
+        if: steps.modecheck.outputs.read == 'normal'
+        run: |
+          t0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          head="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)" || head=""
+          t1="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "head-check build-6b: before=$t0 head=${head:-none} after=$t1 expected=$GITHUB_SHA"
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "main が先に進んだ（か、読めない）。保存物に上げずに失敗"; exit 1; fi
+
+      - name: ⑦ 控えと配る回の一覧を保存物に上げる
+        if: steps.modecheck.outputs.read == 'normal'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: board-state
+          path: state-out/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: ⑦b main の先頭が今回の版か（出す物を上げる前）
+        run: |
+          t0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          head="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)" || head=""
+          t1="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "head-check build-7b: before=$t0 head=${head:-none} after=$t1 expected=$GITHUB_SHA"
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "main が先に進んだ（か、読めない）。出す物を上げずに失敗"; exit 1; fi
+
+      - name: ⑧ 出す物を上げる
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: dist
+          retention-days: 1
+
+      - name: ⑨ main の先頭が今回の版か（上げた後）
+        run: |
+          t0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          head="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)" || head=""
+          t1="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "head-check build-9: before=$t0 head=${head:-none} after=$t1 expected=$GITHUB_SHA"
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "main が先に進んだ（か、読めない）。後へ進まない（片づけが保存物を消す）"; exit 1; fi
+
+  state:
+    needs: build
+    if: needs.build.outputs.mode == 'normal'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      new_state_sha: ${{ steps.push.outputs.new_state_sha }}
+    steps:
+      - name: ⓪ 自分の門番
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "門番: main の枝ではない（${GITHUB_REF}）。書かない"; exit 1; fi
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then echo "門番: やり直し（$GITHUB_RUN_ATTEMPT 回目）では書かない"; exit 1; fi
+
+      - name: ⓪b main の先頭が今回の版か（書く前）
+        run: |
+          t0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          head="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)" || head=""
+          t1="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "head-check state-0b: before=$t0 head=${head:-none} after=$t1 expected=$GITHUB_SHA"
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "main が先に進んだ（か、読めない）。書かずに失敗"; exit 1; fi
+
+      - name: ① 渡された控えの版を見る
+        env:
+          FIRST_RUN_INPUT: ${{ inputs.first_run && 'true' || 'false' }}
+          STATE_SHA: ${{ needs.build.outputs.state_sha }}
+        run: |
+          if [ "$FIRST_RUN_INPUT" = "true" ]; then
+            if [ -n "$STATE_SHA" ]; then echo "first_run なのに state_sha がある"; exit 1; fi
+          else
+            if [[ ! "$STATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then echo "state_sha が空か、形が違う"; exit 1; fi
+          fi
+
+      - name: ① state の枝を、build が読んだ版で checkout
+        if: ${{ !inputs.first_run }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.state_sha }}
+          persist-credentials: true
+
+      - name: ① 初回だけ、main を checkout
+        if: ${{ inputs.first_run }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+
+      - name: ① 初回だけ、空の state の枝を作る
+        if: ${{ inputs.first_run }}
+        run: git switch --orphan state
+
+      - name: ② 控えを取り出す
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: board-state
+          path: ${{ runner.temp }}/board-state
+
+      - name: ② 控えの印を照らして置く
+        env:
+          STATE_OUT_SHA: ${{ needs.build.outputs.state_out_sha }}
+          BOARD_STATE_DIR: ${{ runner.temp }}/board-state
+        run: |
+          if [[ ! "$STATE_OUT_SHA" =~ ^[0-9a-f]{64}$ ]]; then echo "state_out_sha が空か、形が違う"; exit 1; fi
+          s="$(shasum -a 256 "$BOARD_STATE_DIR/state.json")"; s="${s%% *}"
+          if [ "$s" != "$STATE_OUT_SHA" ]; then echo "控えの印が build の物と違う。commit しない"; exit 1; fi
+          cp "$BOARD_STATE_DIR/state.json" state.json
+          git add state.json
+
+      - name: ③ commit して push（強制しない）
+        id: push
+        env:
+          BOT_NAME: github-actions[bot]
+          BOT_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          gen="$(jq -er '.gen' state.json)"
+          case "$gen" in '' | *[!0-9]*) echo "state.json の gen が整数でない"; exit 1 ;; esac
+          GIT_AUTHOR_NAME="$BOT_NAME" GIT_AUTHOR_EMAIL="$BOT_EMAIL" \
+            GIT_COMMITTER_NAME="$BOT_NAME" GIT_COMMITTER_EMAIL="$BOT_EMAIL" \
+            git commit -q -m "state: gen $gen"
+          git push origin HEAD:refs/heads/state
+          new_state_sha="$(git rev-parse HEAD)"
+          echo "new_state_sha=$new_state_sha" >> "$GITHUB_OUTPUT"
+          echo "new_state_sha=$new_state_sha"
+
+  recheck:
+    needs: [build, state]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.mode == 'normal' && needs.state.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: ⓪ 自分の門番
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "門番: main の枝ではない（${GITHUB_REF}）。出さない"; exit 1; fi
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then echo "門番: やり直し（$GITHUB_RUN_ATTEMPT 回目）では出さない"; exit 1; fi
+
+      - name: ① main を checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ② Node を用意する
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: ② npm ci
+        run: npm ci
+
+      - name: ③ 控えと配る回の一覧を取り出す
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: board-state
+          path: ${{ runner.temp }}/board-state
+
+      - name: ③ 印を照らす
+        env:
+          STATE_OUT_SHA: ${{ needs.build.outputs.state_out_sha }}
+          EVENTS_SHA: ${{ needs.build.outputs.events_sha }}
+          BOARD_STATE_DIR: ${{ runner.temp }}/board-state
+        run: |
+          for v in "$STATE_OUT_SHA" "$EVENTS_SHA"; do
+            if [[ ! "$v" =~ ^[0-9a-f]{64}$ ]]; then echo "build の印が空か、形が違う"; exit 1; fi
+          done
+          s="$(shasum -a 256 "$BOARD_STATE_DIR/state.json")"; s="${s%% *}"
+          e="$(shasum -a 256 "$BOARD_STATE_DIR/events.json")"; e="${e%% *}"
+          if [ "$s" != "$STATE_OUT_SHA" ]; then echo "state.json の印が build の物と違う。確かめない"; exit 1; fi
+          if [ "$e" != "$EVENTS_SHA" ]; then echo "events.json の印が build の物と違う。確かめない"; exit 1; fi
+
+      - name: ④ 出す前の確かめ（recheck の 2 回目）
+        env:
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          STATE_FILE: ${{ runner.temp }}/board-state/state.json
+          EVENTS_FILE: ${{ runner.temp }}/board-state/events.json
+          BUILT_TS: ${{ needs.build.outputs.ts }}
+        run: npm run recheck
+
+  deploy:
+    needs: [build, state, recheck]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
+      - name: ⓪ 自分の門番
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "門番: main の枝ではない（${GITHUB_REF}）。出さない"; exit 1; fi
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then echo "門番: やり直し（$GITHUB_RUN_ATTEMPT 回目）では出さない"; exit 1; fi
+
+      - name: ① 渡された値の確かめ
+        env:
+          MODE: ${{ needs.build.outputs.mode }}
+          STATE_RESULT: ${{ needs.state.result }}
+          RECHECK_RESULT: ${{ needs.recheck.result }}
+          TS: ${{ needs.build.outputs.ts }}
+          EP: ${{ needs.build.outputs.ep }}
+          NEW_STATE_SHA: ${{ needs.state.outputs.new_state_sha }}
+          ATLAS_SHA: ${{ needs.build.outputs.atlas_sha }}
+          BLANK_SHA: ${{ needs.build.outputs.blank_sha }}
+          POSTER_SHA: ${{ needs.build.outputs.poster_sha }}
+        run: |
+          pos() { case "$1" in '' | *[!0-9]* | 0*) return 1 ;; esac; return 0; }
+          h40() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+          h64() { [[ "$1" =~ ^[0-9a-f]{64}$ ]]; }
+          if ! pos "$TS" || ! pos "$EP"; then echo "ts か ep が正の整数でない"; exit 1; fi
+          case "$MODE" in
+            normal)
+              if [ "$STATE_RESULT" != "success" ] || [ "$RECHECK_RESULT" != "success" ]; then
+                echo "ふだんの物なのに、state（${STATE_RESULT}）か recheck（${RECHECK_RESULT}）が成功していない"; exit 1
+              fi
+              if ! h40 "$NEW_STATE_SHA" || ! h64 "$ATLAS_SHA"; then echo "new_state_sha か atlas_sha が空か、形が違う"; exit 1; fi
+              ;;
+            stopped)
+              if [ "$STATE_RESULT" != "skipped" ] || [ "$RECHECK_RESULT" != "skipped" ]; then
+                echo "止めた物なのに、state（${STATE_RESULT}）か recheck（${RECHECK_RESULT}）が飛ばされていない"; exit 1
+              fi
+              if ! h64 "$BLANK_SHA" || ! h64 "$ATLAS_SHA" || ! h64 "$POSTER_SHA"; then echo "止めた物の印が空か、形が違う"; exit 1; fi
+              ;;
+            *) echo "mode が normal でも stopped でもない（${MODE}）"; exit 1 ;;
+          esac
+          echo "inputs ok: mode=$MODE ep=$EP ts=$TS"
+
+      - name: ② main の先頭・控えの先頭・時刻を見る
+        env:
+          MODE: ${{ needs.build.outputs.mode }}
+          TS: ${{ needs.build.outputs.ts }}
+          NEW_STATE_SHA: ${{ needs.state.outputs.new_state_sha }}
+        run: |
+          t0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          head="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)" || head=""
+          t1="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "head-check deploy-2: before=$t0 head=${head:-none} after=$t1 expected=$GITHUB_SHA"
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "main が先に進んだ（か、読めない）。出さない"; exit 1; fi
+          if [ "$MODE" = "normal" ]; then
+            st="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/state | cut -f1)" || st=""
+            echo "state-check deploy-2: state=${st:-none} expected=$NEW_STATE_SHA"
+            if [ "$st" != "$NEW_STATE_SHA" ]; then echo "state の枝の先頭が今回の物でない。出さない"; exit 1; fi
+          fi
+          now="$(date +%s)"
+          d=$((now - TS))
+          echo "age: now=$now ts=$TS diff=$d"
+          if [ "$d" -lt -60 ] || [ "$d" -gt 1200 ]; then echo "作った時刻が、1 分先から 20 分前までの間にない。出さない"; exit 1; fi
+
+      - name: ③ Pages に出す
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+      - name: ④ 出た物の確かめ
+        env:
+          MODE: ${{ needs.build.outputs.mode }}
+          TS: ${{ needs.build.outputs.ts }}
+          EP: ${{ needs.build.outputs.ep }}
+          ATLAS_SHA: ${{ needs.build.outputs.atlas_sha }}
+          BLANK_SHA: ${{ needs.build.outputs.blank_sha }}
+          POSTER_SHA: ${{ needs.build.outputs.poster_sha }}
+        run: |
+          W="$RUNNER_TEMP/published"
+          mkdir -p "$W"
+          sha_of() { local s; s="$(shasum -a 256 "$1")"; printf '%s' "${s%% *}"; }
+          get() { curl -fsS --max-time 20 -o "$W/$2" "$BOARD_BASE_URL/v1/$1?cb=$GITHUB_RUN_ID-$i"; }
+          i=1
+          while [ "$i" -le 12 ]; do
+            if get status.json status.json && get feed.json feed.json; then
+              s_ts="$(jq -r '.ts' "$W/status.json")"; s_dis="$(jq -r '.disabled' "$W/status.json")"
+              f_ts="$(jq -r '.ts' "$W/feed.json")"; f_ep="$(jq -r '.ep' "$W/feed.json")"; f_dis="$(jq -r '.disabled' "$W/feed.json")"
+              echo "try $i: status.ts=$s_ts status.disabled=$s_dis feed.ts=$f_ts feed.ep=$f_ep feed.disabled=$f_dis"
+              if [ "$MODE" = "normal" ]; then
+                if [ "$s_ts" = "$TS" ] && [ "$f_ts" = "$TS" ] && [ "$f_ep" = "$EP" ] && [ "$s_dis" = "false" ] && [ "$f_dis" = "false" ]; then
+                  echo "published $MODE $EP $TS atlas=$ATLAS_SHA"
+                  exit 0
+                fi
+              elif [ "$f_dis" = "true" ] && [ "$f_ts" = "$TS" ] && [ "$f_ep" = "$EP" ] && [ "$s_dis" = "true" ] && [ "$s_ts" = "$TS" ]; then
+                if get p/00.jpg p00.jpg && get p/63.jpg p63.jpg && get atlas.jpg atlas.jpg && get poster-ja.png poster-ja.png \
+                  && [ "$(sha_of "$W/p00.jpg")" = "$BLANK_SHA" ] && [ "$(sha_of "$W/p63.jpg")" = "$BLANK_SHA" ] \
+                  && [ "$(sha_of "$W/atlas.jpg")" = "$ATLAS_SHA" ] && [ "$(sha_of "$W/poster-ja.png")" = "$POSTER_SHA" ]; then
+                  echo "published $MODE $EP $TS atlas=$ATLAS_SHA"
+                  exit 0
+                fi
+                echo "try $i: 止めた物の絵の印がまだ合わない"
+              fi
+            else
+              echo "try $i: まだ読めない"
+            fi
+            i=$((i + 1))
+            if [ "$i" -le 12 ]; then sleep 10; fi
+          done
+          echo "出た物が今回の物にならなかった"
+          exit 1
+
+  cleanup:
+    needs: [guard, build, state, recheck, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: この実行の保存物を消す
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --paginate --jq '.artifacts[].id')"
+          n=0
+          for id in $ids; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            n=$((n + 1))
+          done
+          left="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.total_count')"
+          echo "cleanup: deleted=$n left=$left"
+          if [ "$left" != "0" ]; then echo "保存物が残っている"; exit 1; fi

@@ -1,0 +1,46 @@
+# Actions の機械から画像の元へ届くかを見る（手で動かすだけ・入力は無い。住所は台本が自分で選び、記録に出さない）
+# 部品の版はコミットの番号で固定（タグは右の注記）
+name: probe
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: board-probe
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: main の枝か
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "main の枝ではない（${GITHUB_REF}）"; exit 1; fi
+
+      - name: main を checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node を用意する
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: npm ci
+        run: npm ci
+
+      - name: 画像の元へ届くかを見る
+        env:
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: npm run probe
