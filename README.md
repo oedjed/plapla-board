@@ -4,8 +4,29 @@ VRChat のワールドに置く「プラプラ掲示板」に配るデータの�
 
 - 画像（チラシ）は、出してよいと同意をいただいた物だけを載せます。
 - 連絡・取り下げの申し出は、本家のお問い合わせ（https://www.vrc-plapla.com/contact）へお願いします。
-- 動かし方と止め方: 準備中です。
+- 動かし方と止め方: 下の「動かし方・止め方」を見てください。
 - 使い方の決まり（LICENSE）は、まだ置いていません。
+
+## 動かし方・止め方
+
+ふだんは `build.yml` が 30 分ごと（毎時 7 分・37 分）に動き、main の `mode.txt` のとおりの物を Pages に出します。`mode.txt` が `normal` ならふだんのデータ、`stopped` なら止めた時の物（回が空・`disabled: true`）です。
+
+- **手で 1 回動かす**: Actions → build → Run workflow（`first_run` は false のまま）。
+- **止める**: Actions → set-mode → Run workflow で `mode` に `stopped` を選ぶ（GitHub のスマホの画面からもできます）。`set-mode.yml` が main の `mode.txt` を書き換え、`stop.yml` を動かし、Pages に止めた物が出たのを確かめるまでが 1 回の切り替えです。
+- **再開する**: 同じく `set-mode.yml` で `normal` を選ぶ。`build.yml` が「控えがありません」で失敗した時は、下の「初回の控え」を見る。一度も初回が成功していなければ `build.yml` を `first_run=true` で動かす。前に初回が成功しているのに `state` の枝が無い時は、作り直さずに止めて調べる。
+- **初回の控え**: 初回（`first_run=true`）が成功した日は **2026-12-15**。
+- **main と `state` を守る決まり（ruleset `protect-branches`）を外さない**。外すと、`ep` が戻ったり、席の控えが前の版に戻って、空けた席の 48 時間の守りを失ったりします。決まりは、前の版の `state.json` を新しい commit として書き戻す事までは止めません。手で直す時も前の版を書き戻さず、`gen` は上げるだけにする。
+- **`set-mode.yml` が赤い時は、出た文で分ける**:
+  - 「後の依頼に置き換えられた」「後の依頼が先に入った」: やり直さない（後の依頼が効いている）。
+  - 「異常」（名札が違う時も）・「前の `set-mode.yml` の依頼」: やり直さずに調べる（運営に報告）。
+  - ほかの赤（入っていない・入ったか分からない・途中で止まった・切り替えは入った・公開の実行が失敗した・公開を確かめられない）: **新しく依頼せず、その実行をやり直す**（画面の「Re-run all jobs」か `gh run rerun <実行の id>`。依頼の番号〔run number〕ではない）。理由が分かれば先に直す。やり直しでは依頼の番号と mode が変わらないので、その時の main の番号で決め直し、後に頼まれた依頼を上書きしない。新しく依頼し直すと新しい番号が付き、まだ待っている後の止める依頼より大きくなって、止めるを上書きしうる。
+  - やり直せるのは、最初の実行から 30 日まで・50 回まで。30 日を過ぎた時は、今の main の `mode.txt` を見て、新しい判断として新しく依頼する。定期の実行も `mode.txt` のとおりの物を出す。
+- **`set-mode.yml` の名前を変えない・消して足し直さない**（直す時は同じファイルを書き換える。書き換えでは workflow の id も依頼の番号も変わらない）。作り直しの手順は決めていません。誤って名前を変えた・消して足し直した時は、新しい workflow の依頼は名札の違いで「異常」と出して止まり、何も書きません（止める依頼も自動では効かない）。すぐ運営に報告し、直し方はその時に手順を設計してレビューを受けてから行う。
+- **`stop.yml` が失敗した時**: もう一度流す（新しい実行。作ってから 20 分を超えた物は、やり直しでは出ない）。
+- **知らせを出す**: `feed/control.json` の `notice` に文を書いて main に入れる。
+- **古い板を使えなくする**: `feed/control.json` の `stop_below` を上げる。
+- **公開の workflow（`build.yml`・`stop.yml`）は、やり直し（re-run）では出しません**（門番が止める）。`set-mode.yml` は、赤い時にやり直して直す（上）。
+- **定期が自動で止まった時**（しばらく動きが無いと GitHub が止める事があります）: Actions → build → Enable workflow。
 
 ---
 
@@ -13,5 +34,5 @@ This repository holds the data for the "PLAPLA board", a board placed in VRChat 
 
 - Flyer images are shown only with the permission of their owners.
 - For contact or removal requests, please use the contact form of VRC PLAPLA (https://www.vrc-plapla.com/contact).
-- How to run and stop: in preparation.
+- How to run and stop: see "動かし方・止め方" above (in Japanese). In short, use the `set-mode` workflow with `stopped` to stop and `normal` to resume; re-run a failed `set-mode` run instead of starting a new one.
 - No LICENSE file has been added yet.

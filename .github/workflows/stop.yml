@@ -177,6 +177,11 @@ jobs:
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
             n=$((n + 1))
           done
-          left="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.total_count')"
+          # 消した直後は一覧に残って見える事がある（12/15 に deleted=1 left=1 を観測）。10 秒おきに 6 回まで数え直す
+          for k in 1 2 3 4 5 6; do
+            left="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.total_count')"
+            [ "$left" = "0" ] && break
+            [ "$k" -lt 6 ] && sleep 10
+          done
           echo "cleanup: deleted=$n left=$left"
           if [ "$left" != "0" ]; then echo "保存物が残っている"; exit 1; fi
