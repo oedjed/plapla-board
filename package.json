@@ -6,6 +6,9 @@
   "scripts": {
     "test": "vitest run",
     "check": "tsc --noEmit",
+    "build": "tsx feed/src/main.ts",
+    "recheck": "tsx feed/src/recheck-main.ts",
+    "make-stopped": "tsx feed/src/make-stopped.ts",
     "probe": "tsx feed/src/probe.ts"
   },
   "dependencies": {
