@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "test": "vitest run",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "probe": "tsx feed/src/probe.ts"
   },
   "dependencies": {
     "sharp": "0.35.6"
