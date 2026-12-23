@@ -220,24 +220,27 @@ check "頼んだ物" "$ASKED" "tick main,build"
 check "一覧を読んだ回数" "$(calls list)" 3
 check "終わり方" "$RC" 0
 
-scene "一覧が読めないまま: 何も頼まずに失敗（5 回で打ち切り）"
+scene "一覧が読めないまま: 10 回・合わせて約 85 分やり直してから、何も頼まずに失敗"
 runs "$(one $SELF 'tick main' in_progress $((29 * MIN)))"
 echo 99 > "$CTL/fail.list"
 run main
 check "頼んだ物" "$ASKED" ""
-check "一覧を読んだ回数" "$(calls list)" 5
+check "一覧を読んだ回数" "$(calls list)" 10
+check "待った秒の合計" "$(awk '{ s += $1 } END { print s }' "$CTL/slept")" 5110
 check "終わり方" "$RC" 1
 
-scene "一覧の形が違う: 読めないのと同じ"
+scene "一覧の形が違う: やり直さずに、何も頼まず失敗"
 echo '{"message": "Server Error"}' > "$CTL/runs.json"
 run main
 check "頼んだ物" "$ASKED" ""
+check "一覧を読んだ回数" "$(calls list)" 1
 check "終わり方" "$RC" 1
 
-scene "自分が一覧に居ない: 待ったかを確かめられないので頼まない"
+scene "自分が一覧に居ない: 待ったかを確かめられないので、やり直さずに頼まない"
 runs "$(one 490 'tick spare' waiting $((14 * MIN)))"
 run main
 check "頼んだ物" "$ASKED" ""
+check "一覧を読んだ回数" "$(calls list)" 1
 check "終わり方" "$RC" 1
 
 scene "次の自分を頼めない: build は頼み、失敗で終わる"
@@ -245,7 +248,7 @@ runs "$(one $SELF 'tick main' in_progress $((29 * MIN)))" "$(one 490 'tick spare
 echo 99 > "$CTL/fail.tick"
 run main
 check "頼んだ物" "$ASKED" "build"
-check "頼んだ回数" "$(calls tick)" 5
+check "頼んだ回数" "$(calls tick)" 10
 check "終わり方" "$RC" 1
 
 scene "build を 1 回断られて 2 回目で入った"

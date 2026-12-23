@@ -29,7 +29,7 @@ jobs:
   tick:
     if: github.ref == 'refs/heads/main' && (inputs.lane == 'main' || inputs.lane == 'spare')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 120
     environment:
       name: tick
       deployment: false
@@ -50,7 +50,7 @@ jobs:
   revive:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.lane == 'revive')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 120
     permissions:
       actions: write
       contents: read

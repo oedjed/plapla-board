@@ -16,27 +16,18 @@ EARLY=1500 # 25 分より早く起きたら、待ち時間が効いていない�
 STALE=2400 # 40 分たっても終わらない実行は、固まったとみなす
 LIMIT=10   # 40 分の間に生まれた時計の実行がこれより多ければ、増え続けているとみなす（ふだんは 5 本まで）
 
-try() { # 5 回まで。あける時間は 10・20・40・80 秒
+try() { # 10 回まで。あける時間は 10・20・40…と倍にする（合わせて約 85 分。GitHub の受け口が 1 時間ほど止まっても、続きを頼めるように）
   local n=1 gap=10
   until "$@"; do
-    if [ "$n" -ge 5 ]; then return 1; fi
+    if [ "$n" -ge 10 ]; then return 1; fi
     sleep "$gap"
     n=$((n + 1))
     gap=$((gap * 2))
   done
 }
 
-# 一覧から「自分が待った秒・居る main の数・居る spare の数・40 分の間に生まれた数」を読む
-# 自分が居ない・自分の名前が「tick <組>」でない時は失敗にする（組を数えられないため）
-look() {
-  STATE="$(gh api -H 'X-GitHub-Api-Version: 2022-11-28' "repos/$GITHUB_REPOSITORY/actions/workflows/tick.yml/runs?per_page=50" \
-    | jq -r --argjson self "$GITHUB_RUN_ID" --argjson stale "$STALE" --arg lane "$LANE" '
-      def age: now - (.created_at | fromdateiso8601);
-      .workflow_runs as $r
-      | ([$r[] | select(.id == $self and .display_title == "tick " + $lane)] | first | age | floor) as $waited
-      | def alive($l): [$r[] | select(.display_title == "tick " + $l and .status != "completed" and age < $stale)
-          | select($l != $lane or .id > $self)] | length;
-      [$waited, alive("main"), alive("spare"), ([$r[] | select(age < $stale)] | length)] | join(" ")')"
+fetch() {
+  LIST="$(gh api -H 'X-GitHub-Api-Version: 2022-11-28' "repos/$GITHUB_REPOSITORY/actions/workflows/tick.yml/runs?per_page=50")"
 }
 
 ask() { # ask <仕事のファイル> [<組>]
@@ -52,7 +43,20 @@ need() {
   if try ask "$@"; then echo "頼んだ: $*"; else echo "頼めなかった: $*"; BAD=1; fi
 }
 
-if ! try look; then echo "実行の一覧を読めない（か、自分が居ない）。何も頼まない"; exit 1; fi
+if ! try fetch; then echo "実行の一覧を読めない。何も頼まない"; exit 1; fi
+
+# 一覧から「自分が待った秒・居る main の数・居る spare の数・40 分の間に生まれた数」を読む
+# 自分が居ない・自分の名前が「tick <組>」でない時は失敗にする（組を数えられないため）
+if ! STATE="$(jq -r --argjson self "$GITHUB_RUN_ID" --argjson stale "$STALE" --arg lane "$LANE" '
+  def age: now - (.created_at | fromdateiso8601);
+  .workflow_runs as $r
+  | ([$r[] | select(.id == $self and .display_title == "tick " + $lane)] | first | age | floor) as $waited
+  | def alive($l): [$r[] | select(.display_title == "tick " + $l and .status != "completed" and age < $stale)
+      | select($l != $lane or .id > $self)] | length;
+  [$waited, alive("main"), alive("spare"), ([$r[] | select(age < $stale)] | length)] | join(" ")' <<< "$LIST")"; then
+  echo "一覧に自分が居ない（か、形が違う）。何も頼まない"
+  exit 1
+fi
 read -r WAITED MAIN SPARE BORN <<< "$STATE"
 echo "tick: lane=$LANE waited=${WAITED}s main=$MAIN spare=$SPARE born=$BORN"
 if [ "$LANE" != revive ] && [ "$WAITED" -lt "$EARLY" ]; then
