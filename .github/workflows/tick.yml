@@ -1,0 +1,65 @@
+# 30 分ごとに build.yml を動かす時計（GitHub の定期の実行は 1 日 4〜5 回しか来ないため）。鍵は使わない
+#   仕組み: 環境 tick の待ち時間（30 分）を待って起き、ops/tick.sh が build.yml と次の自分を頼む。待つ間は機械を使わない
+#   組は 2 つ: main＝build を頼む／spare＝main が止まったら起こす。両方とも止まった時は、定期の実行（revive）が起こす
+#   始め方: 組に revive を選んで 1 回動かす。止め方: GitHub の画面でこの仕事を無効にする（build.yml の定期の実行だけに戻る）
+#   前もって要る物: 環境 tick（待ち時間 30 分）。無いまま動かすと、待たずに起きて、何も頼まずに失敗で止まる
+# 部品の版はコミットの番号で固定（タグは右の注記）
+name: tick
+run-name: tick ${{ inputs.lane || 'revive' }}
+
+on:
+  schedule:
+    - cron: "22,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: "始める時は revive"
+        required: true
+        default: revive
+        type: choice
+        options: [revive, main, spare]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tick:
+    if: github.ref == 'refs/heads/main' && (inputs.lane == 'main' || inputs.lane == 'spare')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: tick
+      deployment: false
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: main を checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build.yml と次の自分を頼む
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANE: ${{ inputs.lane }}
+        run: bash ops/tick.sh "$LANE"
+
+  revive:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.lane == 'revive')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: main を checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 止まっていたら起こす
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ops/tick.sh revive

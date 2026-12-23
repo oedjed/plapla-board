@@ -11,9 +11,14 @@ VRChat のワールドに置く「プラプラ掲示板」に配るデータの�
 
 ## 動かし方・止め方
 
-ふだんは `build.yml` が 30 分ごと（毎時 7 分・37 分）に動き、main の `mode.txt` のとおりの物を Pages に出します。`mode.txt` が `normal` ならふだんのデータ、`stopped` なら止めた時の物（回が空・`disabled: true`）です。
+ふだんは時計の `tick.yml` が約 30 分おきに `build.yml` を動かし、main の `mode.txt` のとおりの物を Pages に出します（`build.yml` 自身の定期の実行も、予備として残しています。GitHub の都合で 1 日 4〜5 回しか来ません）。`mode.txt` が `normal` ならふだんのデータ、`stopped` なら止めた時の物（回が空・`disabled: true`）です。
 
 - **手で 1 回動かす**: Actions → build → Run workflow（`first_run` は false のまま）。
+- **時計（`tick.yml`）**: 環境 `tick` の待ち時間（30 分）を待って起きた実行が、`build.yml` と次の自分を頼んで続きます。待つ間は機械を使いません。`main` と、`main` が止まったら起こす `spare` の 2 つが回ります。
+  - 始める: Actions → tick → Run workflow（`lane` は `revive` のまま）。
+  - 時計だけを止める: Actions → tick → Disable workflow。待っている実行は、最後に 1 回だけ `build.yml` を頼んで終わります。もう一度使う時は Enable workflow の後、「始める」と同じ。
+  - 両方とも止まった時は、定期の実行（`revive`）が起こします（数時間かかる事があります）。
+  - 環境 `tick` の待ち時間を消さない。消えると、時計は「待ち時間が効いていない」と出して、何も頼まずに止まります。
 - **止める**: Actions → set-mode → Run workflow で `mode` に `stopped` を選ぶ（GitHub のスマホの画面からもできます）。`set-mode.yml` が main の `mode.txt` を書き換え、`stop.yml` を動かし、Pages に止めた物が出たのを確かめるまでが 1 回の切り替えです。
 - **再開する**: 同じく `set-mode.yml` で `normal` を選ぶ。`build.yml` が「控えがありません」で失敗した時は、下の「初回の控え」を見る。一度も初回が成功していなければ `build.yml` を `first_run=true` で動かす。前に初回が成功しているのに `state` の枝が無い時は、作り直さずに止めて調べる。
 - **初回の控え**: 初回（`first_run=true`）が成功した日は **2026-12-15**。
@@ -29,7 +34,7 @@ VRChat のワールドに置く「プラプラ掲示板」に配るデータの�
 - **知らせを出す**: `feed/control.json` の `notice` に文を書いて main に入れる。
 - **古い板を使えなくする**: `feed/control.json` の `stop_below` を上げる。
 - **公開の workflow（`build.yml`・`stop.yml`）は、やり直し（re-run）では出しません**（門番が止める）。`set-mode.yml` は、赤い時にやり直して直す（上）。
-- **定期が自動で止まった時**（しばらく動きが無いと GitHub が止める事があります）: Actions → build → Enable workflow。
+- **定期が自動で止まった時**（しばらく動きが無いと GitHub が止める事があります）: Actions → build → Enable workflow。tick も同じように有効にして、「始める」をする。
 
 ---
 
