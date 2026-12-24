@@ -10,6 +10,8 @@ import {
   POSTER_REV,
   SLOT_COOLDOWN_SEC,
   SLOT_COUNT,
+  WALL_H,
+  WALL_W,
 } from "./config";
 import { atlasMatches, inspectJpeg } from "./images";
 import { parseBuiltEvents } from "./recheck";
@@ -39,8 +41,6 @@ const MAX_NOTICE_CHARS = 120;
 const MAX_TITLE_CHARS = 300;
 const MAX_DESC_CHARS = 2000;
 const MAX_IT_CHARS = 50;
-const POSTER_W = 1024;
-const POSTER_H = 1448;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 const EXPECTED_FILES = new Set([
@@ -328,7 +328,7 @@ export async function verifyOutput(
 
   // ⑨ ポスター
   const size = pngSize(await read("v1/poster-ja.png"));
-  if (size === null || size.w !== POSTER_W || size.h !== POSTER_H) fail(`poster-ja.png is not a ${POSTER_W}x${POSTER_H} PNG`);
+  if (size === null || size.w !== WALL_W || size.h !== WALL_H) fail(`poster-ja.png is not a ${WALL_W}x${WALL_H} PNG`);
 
   return { stateSha: sha256Hex(stateBytes), eventsSha: sha256Hex(eventsBytes) };
 }

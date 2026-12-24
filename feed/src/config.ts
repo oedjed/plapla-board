@@ -31,6 +31,9 @@ export const IMAGE_BUDGET_MS = 240_000;        // 元の画像を取りに行く
 export const PUBLISHED_FETCH_TIMEOUT_MS = 8_000;
 export const PUBLISHED_BUDGET_MS = 90_000;     // 自分の Pages を読み直す作業の全部
 export const PUBLISHED_CONCURRENCY = 8;
+export const WALL_W = 1024;                    // 壁に貼るポスター（poster-ja.png）の大きさ
+export const WALL_H = 1448;
+export const MAX_WALL_BYTES = 1_000_000;
 export const BG = "#141724";
 export const CATEGORY_EN: Record<number, string> = {
   1: "Cypher", 2: "Practice", 3: "Battle", 4: "Contest", 5: "Lesson",
