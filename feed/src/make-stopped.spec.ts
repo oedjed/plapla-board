@@ -1,6 +1,10 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import sharp from "sharp";
 import { describe, expect, it } from "vitest";
-import { SLOT_COUNT } from "./config";
-import { stoppedTemplates } from "./make-stopped";
+import { SLOT_COUNT, WALL_H, WALL_W } from "./config";
+import { replaceSum, stoppedTemplates } from "./make-stopped";
 import { atlasVersion } from "./state";
 
 const FEED_KEYS = [
@@ -38,5 +42,39 @@ describe("stoppedTemplates", () => {
 
   it("av が 16 進 8 字でなければ例外", () => {
     expect(() => stoppedTemplates("xyz")).toThrow();
+  });
+});
+
+describe("replaceSum", () => {
+  const sums = `${"a".repeat(64)}  blank.jpg\n${"b".repeat(64)}  atlas.jpg\n${"c".repeat(64)}  poster-ja.png\n`;
+
+  it("その名前の行だけを替える", () => {
+    expect(replaceSum(sums, "poster-ja.png", "d".repeat(64)))
+      .toBe(`${"a".repeat(64)}  blank.jpg\n${"b".repeat(64)}  atlas.jpg\n${"d".repeat(64)}  poster-ja.png\n`);
+  });
+
+  it("その名前の行が 1 つでなければ例外", () => {
+    expect(() => replaceSum(sums, "poster-en.png", "d".repeat(64))).toThrow(/^make-stopped: /);
+    expect(() => replaceSum(sums + sums, "poster-ja.png", "d".repeat(64))).toThrow(/^make-stopped: /);
+  });
+});
+
+describe("stopped/ の実物", () => {
+  const read = (name: string): Promise<Buffer> => readFile(fileURLToPath(new URL(`../../stopped/${name}`, import.meta.url)));
+
+  it("3 つの絵が SHA256SUMS と合う", async () => {
+    const lines: string[] = [];
+    for (const name of ["blank.jpg", "atlas.jpg", "poster-ja.png"]) {
+      lines.push(`${createHash("sha256").update(await read(name)).digest("hex")}  ${name}\n`);
+    }
+    expect((await read("SHA256SUMS")).toString()).toBe(lines.join(""));
+  });
+
+  it("壁のポスターは、決まった大きさで、1 色だけの絵ではない", async () => {
+    const png = await read("poster-ja.png");
+    const meta = await sharp(png).metadata();
+    expect([meta.format, meta.width, meta.height]).toEqual(["png", WALL_W, WALL_H]);
+    const { channels } = await sharp(png).stats();
+    expect(Math.max(...channels.map((c) => c.stdev))).toBeGreaterThan(5);
   });
 });
