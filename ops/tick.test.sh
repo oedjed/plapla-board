@@ -283,6 +283,15 @@ check "時計を頼んだ回数" "$(calls tick)" 1
 check "待った秒の合計" "$(slept)" 0
 check "終わり方" "$RC" 1
 
+scene "時計が無効にされていて、spare が先に起きた: build は、まだ待っている main に任せて終わる"
+runs "$(one $SELF 'tick spare' in_progress $((29 * MIN)))" "$(one 490 'tick main' waiting $((14 * MIN)))"
+touch "$CTL/disabled"
+run spare
+check "頼んだ物" "$ASKED" ""
+check "時計を頼んだ回数" "$(calls tick)" 1
+check "待った秒の合計" "$(slept)" 0
+check "終わり方" "$RC" 1
+
 scene "build を 1 回断られて 2 回目で入った"
 runs "$(one $SELF 'tick main' in_progress $((29 * MIN)))" "$(one 490 'tick spare' waiting $((14 * MIN)))"
 echo 1 > "$CTL/fail.build"
