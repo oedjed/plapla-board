@@ -317,6 +317,13 @@ run main
 check "頼んだ物" "$ASKED" "tick main,build"
 check "終わり方" "$RC" 0
 
+scene "始めた直後の revive（期限は 48 時間 10 分先）: ふだんどおり"
+runs "$(one $SELF 'tick revive' in_progress 20)"
+UNTIL="$(utc $((NOW + (48 * 60 + 10) * MIN)))"
+run revive
+check "頼んだ物" "$ASKED" "tick main,tick spare,build"
+check "終わり方" "$RC" 0
+
 for lane in main spare revive; do
   scene "期限を過ぎて起きた $lane: 一覧も読まず、何も頼まず、成功で終わる"
   runs "$(one $SELF "tick $lane" in_progress $((29 * MIN)))"
