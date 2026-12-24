@@ -4,7 +4,8 @@
 #   build.yml を頼むのは、main の時と、main が居なかった時
 # 終了: 0=頼めた／1=頼めない物があった・待ち時間が効いていない・増えすぎている／2=使い方の誤り
 # 必要な物: GITHUB_REPOSITORY・GITHUB_RUN_ID・GH_TOKEN（actions: write）
-# TICK_UNTIL: 試しの期限（UTC・例 2026-12-27T08:00:00Z）。過ぎたら何も頼まずに 0 で終わる＝だれも止めなくても時計が止まる。空なら期限なし
+# TICK_UNTIL: 試しの期限（UTC・例 2026-12-27T08:00:00Z）。過ぎたら何も頼まずに 0 で終わる＝だれも止めなくても時計が止まる
+#   無い・書き方が違う・49 時間より先（書き間違い）の時は、何も頼まずに 1 で終わる
 set -uo pipefail
 
 LANE="${1:-}"
@@ -13,13 +14,14 @@ case "$LANE" in
   *) echo "使い方: tick.sh <main|spare|revive>"; exit 2 ;;
 esac
 
-if [ -n "${TICK_UNTIL:-}" ]; then
-  if ! LEFT="$(jq -rn --arg until "$TICK_UNTIL" '($until | fromdateiso8601) - now | floor')"; then
-    echo "期限の書き方が違う（${TICK_UNTIL}）。何も頼まない"
-    exit 1
-  fi
-  if [ "$LEFT" -le 0 ]; then echo "期限（${TICK_UNTIL}）を過ぎたので、時計を終える"; exit 0; fi
+LONGEST=176400 # 49 時間。試しは 48 時間なので、これより先の期限は書き間違いとみなす
+if ! END="$(jq -rn --arg until "${TICK_UNTIL:-}" '$until | fromdateiso8601')"; then
+  echo "期限（TICK_UNTIL）が無いか、書き方が違う。何も頼まない"
+  exit 1
 fi
+over() { [ "$(date +%s)" -ge "$END" ]; }
+if over; then echo "期限（${TICK_UNTIL}）を過ぎたので、時計を終える"; exit 0; fi
+if [ $((END - $(date +%s))) -gt "$LONGEST" ]; then echo "期限（${TICK_UNTIL}）が 49 時間より先。何も頼まない"; exit 1; fi
 
 EARLY=1500 # 25 分より早く起きたら、待ち時間が効いていない（休みなく回り続けないように止める）
 STALE=2400 # 40 分たっても終わらない実行は、固まったとみなす
@@ -59,6 +61,8 @@ need() {
 # （1 つずつ最後までやり直すと、時計を頼めない間、build が 85 分も後回しになる）
 send() {
   local one left=()
+  # 頼み直しを待つ間に期限を過ぎる事がある
+  if over; then echo "期限（${TICK_UNTIL}）を過ぎたので頼まない: ${TODO[*]-}"; TODO=(); return 0; fi
   for one in ${TODO[@]+"${TODO[@]}"}; do
     # shellcheck disable=SC2086  # 「仕事のファイル」と「組」の 2 つの語に分けて渡す
     ask $one

@@ -15,7 +15,7 @@ VRChat のワールドに置く「プラプラ掲示板」に配るデータの�
 
 - **手で 1 回動かす**: Actions → build → Run workflow（`first_run` は false のまま）。
 - **時計（`tick.yml`・試し）**: `tick.yml` の `TICK_UNTIL` に書いた時刻（UTC）まで動き、過ぎると自分で終わります。環境 `tick` の待ち時間（30 分）を待って起きた実行が、`build.yml` と次の自分を頼んで続きます。待つ間は機械を使いません。`main` と、`main` が止まったら起こす `spare` の 2 つが回ります。
-  - 始める: `TICK_UNTIL` をこれからの時刻にして main に入れ、Actions → tick → Run workflow（`lane` は `revive` のまま）。
+  - 始める: `TICK_UNTIL` を、これから 49 時間以内の時刻にして main に入れ、Actions → tick → Run workflow（`lane` は `revive` のまま）。
   - 時計だけを止める: Actions → tick → Disable workflow。待っている 2 つの実行は、起きた時に次の自分を頼めないので、赤（失敗）で終わります。その間に `build.yml` が 1 回か 2 回だけ動きます（すぐ止めたい時は、その 2 つを Cancel workflow）。もう一度使う時は Enable workflow の後、「始める」と同じ。
   - 両方とも止まった時は、定期の実行（`revive`）が起こします（数時間かかる事があります）。
   - 環境 `tick` の待ち時間を消さない。消えると、時計は「待ち時間が効いていない」と出して、何も頼まずに止まります。

@@ -66,13 +66,20 @@ case "$method $path" in
 esac
 GH
 printf '#!/usr/bin/env bash\necho "$1" >> "$CTL/slept"\n' > "$BIN/sleep"
-chmod +x "$BIN/gh" "$BIN/sleep"
+# 偽の date: date +%s だけ、偽の sleep で待った分を足した時刻を返す
+cat > "$BIN/date" <<'DATE'
+#!/usr/bin/env bash
+[ "$*" = "+%s" ] || exec /bin/date "$@"
+echo $(($(/bin/date +%s) + $(cat "$CTL/slept" 2>/dev/null | awk '{ s += $1 } END { print s + 0 }')))
+DATE
+chmod +x "$BIN/gh" "$BIN/sleep" "$BIN/date"
 
 NOW="$(date +%s)"
 SELF=500
 MIN=60
-UNTIL="" # 試しの期限（空なら期限なし）
 utc() { jq -rn --argjson t "$1" '$t | todateiso8601'; } # 秒 → 2026-12-27T08:00:00Z の形
+DAY="$(utc $((NOW + 24 * 60 * MIN)))"
+UNTIL="$DAY" # 試しの期限。ふだんの場面では 1 日先
 
 # 1 件の実行: one <番号> <名前> <状態> <何秒前に頼まれたか>
 one() { printf '%s|%s|%s|%s' "$1" "$2" "$3" "$4"; }
@@ -320,8 +327,8 @@ for lane in main spare revive; do
   check "終わり方" "$RC" 0
 done
 
-for bad in 未定 "2026-12-27 08:00" 2026-12-27T08:00:00+09:00; do
-  scene "期限の書き方が違う（${bad}）: 期限なしとはみなさず、何も頼まずに失敗"
+for bad in "" 未定 "2026-12-27 08:00" 2026-12-27T08:00:00+09:00 "$(utc $((NOW + 50 * 60 * MIN)))"; do
+  scene "期限が無い・書き方が違う・49 時間より先（${bad}）: 何も頼まずに失敗"
   runs "$(one $SELF 'tick main' in_progress $((29 * MIN)))"
   UNTIL="$bad"
   run main
@@ -329,7 +336,26 @@ for bad in 未定 "2026-12-27 08:00" 2026-12-27T08:00:00+09:00; do
   check "一覧を読んだ回数" "$(calls list)" 0
   check "終わり方" "$RC" 1
 done
-UNTIL=""
+
+scene "期限の 100 秒前に起きて、断られ続けた: 期限を過ぎたら、もう頼まない"
+runs "$(one $SELF 'tick main' in_progress $((29 * MIN)))" "$(one 490 'tick spare' waiting $((14 * MIN)))"
+UNTIL="$(utc $((NOW + 100)))"
+echo 4 > "$CTL/fail.tick"
+echo 4 > "$CTL/fail.build"
+run main
+check "頼んだ物" "$ASKED" ""
+check "build を頼んだ回数（0・10・30・70 秒）" "$(calls build)" 4
+check "終わり方" "$RC" 0
+
+scene "期限の 100 秒前に起きて、一覧が読めた時には期限を過ぎていた: 何も頼まない"
+runs "$(one $SELF 'tick main' in_progress $((29 * MIN)))" "$(one 490 'tick spare' waiting $((14 * MIN)))"
+UNTIL="$(utc $((NOW + 100)))"
+echo 4 > "$CTL/fail.list"
+run main
+check "頼んだ物" "$ASKED" ""
+check "一覧を読んだ回数" "$(calls list)" 5
+check "終わり方" "$RC" 0
+UNTIL="$DAY"
 
 # ---- 使い方の誤り ----
 scene "組の名前が違う・無い: 一度も呼ばずに終了 2"
