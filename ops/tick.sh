@@ -4,6 +4,7 @@
 #   build.yml を頼むのは、main の時と、main が居なかった時
 # 終了: 0=頼めた／1=頼めない物があった・待ち時間が効いていない・増えすぎている／2=使い方の誤り
 # 必要な物: GITHUB_REPOSITORY・GITHUB_RUN_ID・GH_TOKEN（actions: write）
+# TICK_UNTIL: 試しの期限（UTC・例 2026-12-27T08:00:00Z）。過ぎたら何も頼まずに 0 で終わる＝だれも止めなくても時計が止まる。空なら期限なし
 set -uo pipefail
 
 LANE="${1:-}"
@@ -11,6 +12,14 @@ case "$LANE" in
   main | spare | revive) ;;
   *) echo "使い方: tick.sh <main|spare|revive>"; exit 2 ;;
 esac
+
+if [ -n "${TICK_UNTIL:-}" ]; then
+  if ! LEFT="$(jq -rn --arg until "$TICK_UNTIL" '($until | fromdateiso8601) - now | floor')"; then
+    echo "期限の書き方が違う（${TICK_UNTIL}）。何も頼まない"
+    exit 1
+  fi
+  if [ "$LEFT" -le 0 ]; then echo "期限（${TICK_UNTIL}）を過ぎたので、時計を終える"; exit 0; fi
+fi
 
 EARLY=1500 # 25 分より早く起きたら、待ち時間が効いていない（休みなく回り続けないように止める）
 STALE=2400 # 40 分たっても終わらない実行は、固まったとみなす
