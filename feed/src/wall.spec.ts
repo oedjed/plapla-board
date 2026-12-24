@@ -56,7 +56,7 @@ describe("wallSvg", () => {
     }
     expect(bad).toEqual([]);
     expect(rects).toBeGreaterThan(10_000);
-  }, 60_000);   // 計算だけの試験。機械が混んでいる時に、時間切れで落とさない
+  });
 
   it("入らない分は「ほか N 件」にまとめる", () => {
     expect(svgOf(feedOf(19, 1))).toContain("ほか 3 件は vrc-plapla.com へ");
