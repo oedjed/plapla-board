@@ -52,7 +52,7 @@ jobs:
           case "$run_wf" in '' | *[!0-9]* | 0*) echo "門番: この実行の workflow の id が読めない"; exit 1 ;; esac
           case "$cur_wf" in '' | *[!0-9]* | 0*) echo "門番: 今の set-mode.yml の id が読めない"; exit 1 ;; esac
           if [ "$run_wf" != "$cur_wf" ]; then
-            echo "前の set-mode.yml の依頼（名前を変えた・消して足し直した疑い）。何も書かない。止めて Satoru に報告"
+            echo "前の set-mode.yml の依頼（名前を変えた・消して足し直した疑い）。何も書かない。止めて 運営に報告"
             exit 1
           fi
           echo "tag=$run_wf" >> "$GITHUB_OUTPUT"
@@ -116,7 +116,7 @@ jobs:
               ;;
             6:foreign)
               rest="${last#foreign }"
-              echo "異常（main の番号は、別の set-mode.yml〔名札 ${rest%% *}〕の依頼の物。名前を変えた・消して足し直した疑い）。何も書かず、公開も頼まない。後に頼んだ止めるも、この形では効かない。やり直さずに、すぐ Satoru に報告"
+              echo "異常（main の番号は、別の set-mode.yml〔名札 ${rest%% *}〕の依頼の物。名前を変えた・消して足し直した疑い）。何も書かず、公開も頼まない。後に頼んだ止めるも、この形では効かない。やり直さずに、すぐ 運営に報告"
               exit 1
               ;;
             *)
@@ -169,7 +169,7 @@ jobs:
           case "$run_wf" in '' | *[!0-9]* | 0*) echo "門番: この実行の workflow の id が読めない"; exit 1 ;; esac
           case "$cur_wf" in '' | *[!0-9]* | 0*) echo "門番: 今の set-mode.yml の id が読めない"; exit 1 ;; esac
           if [ "$run_wf" != "$cur_wf" ]; then
-            echo "前の set-mode.yml の依頼（名前を変えた・消して足し直した疑い）。止めて Satoru に報告"
+            echo "前の set-mode.yml の依頼（名前を変えた・消して足し直した疑い）。止めて 運営に報告"
             exit 1
           fi
           echo "tag=$run_wf" >> "$GITHUB_OUTPUT"
@@ -213,7 +213,7 @@ jobs:
             echo "verify-read $label i=$i: before=$t0 head=${head:-none} after=$t1 tag=${R_TAG:-none} req=${R_NUM:-none} mode=${R_MODE:-none}"
             return "$rc"
           }
-          foreign_main() { echo "異常（main の番号は、別の set-mode.yml〔名札 ${R_TAG}〕の依頼の物）。止めて Satoru に報告"; exit 1; }
+          foreign_main() { echo "異常（main の番号は、別の set-mode.yml〔名札 ${R_TAG}〕の依頼の物）。止めて 運営に報告"; exit 1; }
 
           i=1
           while [ "$i" -le 70 ]; do
@@ -242,7 +242,7 @@ jobs:
             # ③ その実行が出した版
             if [[ ! "$hsha" =~ ^[0-9a-f]{40}$ ]] || ! read_at "$hsha"; then i=$((i + 1)); continue; fi
             echo "run-version i=$i: head_sha=$hsha tag=$R_TAG req=$R_NUM mode=$R_MODE"
-            if [ "$R_TAG" != "$TAG" ]; then echo "異常（その実行は、別の set-mode.yml の依頼の版を出した）。止めて Satoru に報告"; exit 1; fi
+            if [ "$R_TAG" != "$TAG" ]; then echo "異常（その実行は、別の set-mode.yml の依頼の版を出した）。止めて 運営に報告"; exit 1; fi
             if [ "$R_NUM" -gt "$REQ" ]; then echo "後の依頼 #$R_NUM に置き換えられた（その実行は後の依頼の版を出した）。この依頼はやり直さない"; exit 1; fi
             if [ "$R_NUM" -lt "$REQ" ]; then echo "異常（その実行は切り替えの前の版を出した）。止めて調べる"; exit 1; fi
             if [ "$R_MODE" != "$MODE" ]; then echo "異常（その実行が出した版の mode が、この依頼と違う）。止めて調べる"; exit 1; fi
