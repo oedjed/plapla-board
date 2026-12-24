@@ -1,7 +1,7 @@
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { ATLAS_SIZE, MAX_IMAGE_BYTES, MAX_INPUT_SIDE, SLOT_COUNT } from "./config";
-import { atlasMatches, blankPoster, composeAtlas, inspectJpeg, rejectByMetadata, toPoster } from "./images";
+import { atlasMatches, blankPoster, composeAtlas, inspectJpeg, inspectPng, rejectByMetadata, toPoster } from "./images";
 
 // 画像は全部ここで作る（ファイルを置かない）
 type RGB = [number, number, number];
@@ -182,6 +182,17 @@ describe("inspectJpeg", () => {
     expect(await inspectJpeg(jpeg.subarray(0, Math.floor(jpeg.length / 2)))).toBeNull();
     expect(await inspectJpeg(new Uint8Array([0xff, 0xd8, 0xff, 0x00, 0x01, 0x02, 0x03]))).toBeNull();
     expect(await inspectJpeg(new Uint8Array(0))).toBeNull();
+  });
+});
+
+describe("inspectPng", () => {
+  it("正しい PNG は幅と高さ・JPEG や途中で切れた物は null", async () => {
+    const png = await solid(120, 90, [1, 2, 3], "png");
+    expect(await inspectPng(png)).toEqual({ w: 120, h: 90 });
+    expect(await inspectPng(await solid(120, 90, [1, 2, 3]))).toBeNull();
+    expect(await inspectPng(png.subarray(0, png.length - 20))).toBeNull();
+    expect(await inspectPng(png.subarray(0, 40))).toBeNull();   // 大きさの書いてある頭だけ
+    expect(await inspectPng(new Uint8Array(0))).toBeNull();
   });
 });
 

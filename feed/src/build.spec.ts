@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { BG, PUBLISHED_BUDGET_MS, POSTER_REV, SLOT_COUNT, THUMB_PREFIX } from "./config";
+import { BG, PUBLISHED_BUDGET_MS, POSTER_REV, SLOT_COUNT, THUMB_PREFIX, WALL_H, WALL_W } from "./config";
 import { parsePublishedFeed, runBuild, type BuildDeps, type BuildReport, type PublishedFeed, type PublishedImage } from "./build";
 import type { Control } from "./feed";
 import { blankPoster, composeAtlas, toPoster } from "./images";
@@ -27,7 +27,7 @@ const COOLDOWN = 48 * HOUR;
 const roots: string[] = [];
 let BLANK: Uint8Array;
 let SITE_DIR: string;
-let POSTER_FILE: string;
+let WALL: Uint8Array;   // 壁のポスターのにせ物（地の色だけ）
 const pictures = new Map<number, Uint8Array>();
 
 function uuid(n: number): string {
@@ -72,6 +72,10 @@ async function picture(seed: number): Promise<Uint8Array> {
   return b;
 }
 
+async function wallPng(background: string): Promise<Uint8Array> {
+  return new Uint8Array(await sharp({ create: { width: WALL_W, height: WALL_H, channels: 3, background } }).png().toBuffer());
+}
+
 function loader(reg: Map<string, Uint8Array | null>): ReturnType<typeof vi.fn> & ((src: string) => Promise<Uint8Array | null>) {
   return vi.fn(async (src: string) => reg.get(src) ?? null) as never;
 }
@@ -89,6 +93,7 @@ type RunOpts = {
   loadPublished?: (slot: number) => Promise<PublishedImage>;
   loadPublishedFeed?: (nowSec: number) => Promise<PublishedFeed>;
   images?: BuildDeps["images"];
+  drawWall?: BuildDeps["drawWall"];
   prepare?: (p: Paths) => Promise<void>;
 };
 type Run = { report: BuildReport; paths: Paths; feed: any; feedText: string; state: State; stateText: string; built: BuiltEvents; eventsText: string };
@@ -107,6 +112,7 @@ function makeDeps(o: RunOpts, p: Paths): BuildDeps {
     loadPublishedFeed: o.loadPublishedFeed ?? (async () => ({ status: "missing" })),
     loadImage: o.loadImage ?? (async () => null),
     images: o.images ?? { toPoster, composeAtlas },
+    drawWall: o.drawWall ?? (async () => WALL),
     blank: BLANK,
     forbidden: [KEY],
     control: CONTROL,
@@ -115,7 +121,6 @@ function makeDeps(o: RunOpts, p: Paths): BuildDeps {
     stateOutFile: p.stateOutFile,
     eventsOutFile: p.eventsOutFile,
     siteDir: SITE_DIR,
-    posterFile: POSTER_FILE,
     nowSec: o.nowSec ?? o.source.now,
     nowMs: o.nowMs ?? (() => 0),
   };
@@ -194,8 +199,7 @@ beforeAll(async () => {
   SITE_DIR = join(root, "site");
   await mkdir(SITE_DIR);
   await writeFile(join(SITE_DIR, "index.html"), "<!doctype html><html lang=\"ja\"><body><p>テスト</p></body></html>\n");
-  POSTER_FILE = join(root, "poster-ja.png");
-  await writeFile(POSTER_FILE, await sharp({ create: { width: 1024, height: 1448, channels: 3, background: BG } }).png().toBuffer());
+  WALL = await wallPng(BG);
 }, 60_000);
 
 afterAll(async () => {
@@ -688,6 +692,30 @@ describe("runBuild", { timeout: 120_000 }, () => {
     expect(r2.state.committed_at).toBe(NOW + 1800);
     expect(r2.state.ep).toBe(EP);
     expect(r2.state.gen).toBe(r1.state.gen);
+  });
+
+  it("壁のポスターは、出す feed.json と同じ中身から描く", async () => {
+    const png = await wallPng("#123456");
+    let seen: unknown = null;
+    const r = await run({
+      source: source([ev(1), ev(2, { img_src: null })]),
+      loadImage: loader(await registry([[srcOf(1), 1]])),
+      drawWall: async (feed) => {
+        seen = structuredClone(feed);
+        return png;
+      },
+    });
+    expect(r.feed.events.map((e: any) => e.img)).toEqual([0, null]);
+    expect(seen).toEqual(r.feed);
+    expect(same(new Uint8Array(await readFile(join(r.paths.outDir, "v1", "poster-ja.png"))), png)).toBe(true);
+  });
+
+  it("壁のポスターが描けない時・おかしい絵の時は、何も出さない", async () => {
+    const broken = async (): Promise<Uint8Array> => {
+      throw new Error("wall: boom");
+    };
+    expectNothing(await runFails({ source: source([ev(1)]), drawWall: broken }, /^wall: boom$/));
+    expectNothing(await runFails({ source: source([ev(1)]), drawWall: async () => BLANK }, /^verify: poster-ja\.png/));
   });
 
   it("まとめる所で失敗", async () => {

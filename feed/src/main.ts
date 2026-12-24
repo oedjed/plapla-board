@@ -10,6 +10,7 @@ import { fetchImage } from "./image-url";
 import { composeAtlas, toPoster } from "./images";
 import { assertPublishableKey, fetchSource } from "./source";
 import { emptyState, parseState, type State } from "./state";
+import { drawWall } from "./wall";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -141,6 +142,7 @@ async function main(): Promise<void> {
     },
     loadImage: (src) => fetchImage(src),
     images: { toPoster, composeAtlas },
+    drawWall,
     blank,
     forbidden: [key],
     control,
@@ -149,7 +151,6 @@ async function main(): Promise<void> {
     stateOutFile,
     eventsOutFile,
     siteDir: join(ROOT, "site"),
-    posterFile: join(ROOT, "stopped", "poster-ja.png"),
     nowSec,
     nowMs: () => Date.now(),
   });
@@ -167,7 +168,7 @@ async function main(): Promise<void> {
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((e: unknown) => {
     // 例外の文は自分で書いた物だけを出す（通信の例外の文に住所が入りうるため）
-    const msg = e instanceof Error && /^(main|build|verify|source|state|feed|control|images|recheck): /.test(e.message)
+    const msg = e instanceof Error && /^(main|build|verify|source|state|feed|control|images|recheck|wall): /.test(e.message)
       ? e.message
       : "main: failed";
     console.error(msg);

@@ -12,7 +12,7 @@ import {
   PUBLISHED_FETCH_TIMEOUT_MS,
   SLOT_COUNT,
 } from "./config";
-import { buildFeed, serializeFeed, trimSource, type Control, type Status } from "./feed";
+import { buildFeed, serializeFeed, trimSource, type Control, type Feed, type Status } from "./feed";
 import type { composeAtlas, toPoster } from "./images";
 import type { BuiltEvents } from "./recheck";
 import type { Source, SourceEvent } from "./source";
@@ -47,6 +47,7 @@ export type BuildDeps = {
   loadPublishedFeed: (nowSec: number) => Promise<PublishedFeed>;   // 自分の Pages の feed.json。404 は missing。ほかの理由で読めない・形が違う時は例外
   loadImage: (src: string) => Promise<Uint8Array | null>;
   images: { toPoster: typeof toPoster; composeAtlas: typeof composeAtlas };
+  drawWall: (feed: Feed) => Promise<Uint8Array>;   // 壁に貼るポスター（v1/poster-ja.png）
   blank: Uint8Array;      // stopped/blank.jpg の中身（空の席の絵。作り直さない）
   forbidden: string[];    // 出す物に入っていてはいけない実際の値（公開の鍵）
   control: Control;
@@ -55,7 +56,6 @@ export type BuildDeps = {
   stateOutFile: string;   // 新しい控え
   eventsOutFile: string;  // 今回配る回の印の一覧
   siteDir: string;
-  posterFile: string;
   nowSec: number;         // 機械の時計（source.now との差を見るだけ。生成の時刻は source.now）
   nowMs: () => number;    // 作業の時間を測る
 };
@@ -312,6 +312,7 @@ export async function runBuild(deps: BuildDeps): Promise<BuildReport> {
   const feed = buildFeed(source, trimmed, next, deps.control, av, deps.ep, nowSec);
   const feedBytes = serializeFeed(feed);
   const atlas = await deps.images.composeAtlas(posters);
+  const wall = await deps.drawWall(feed);
   const withImage = feed.events.filter((e) => e.img !== null).length;
   const status: Status = {
     v: 1, ts: nowSec, gen: next.gen, disabled: false,
@@ -338,7 +339,7 @@ export async function runBuild(deps: BuildDeps): Promise<BuildReport> {
     await writeFile(join(tmpDir, "v1", "atlas.jpg"), atlas);
     await writeFile(join(tmpDir, "v1", "feed.json"), feedBytes);
     await writeFile(join(tmpDir, "v1", "status.json"), JSON.stringify(status));
-    await copyFile(deps.posterFile, join(tmpDir, "v1", "poster-ja.png"));
+    await writeFile(join(tmpDir, "v1", "poster-ja.png"), wall);
     await copyFile(join(deps.siteDir, "index.html"), join(tmpDir, "index.html"));
     await writeFile(stateTmp, serializeState(next));
     await writeFile(eventsTmp, JSON.stringify(built) + "\n");

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp, { type OverlayOptions } from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ATLAS_SIZE, BG, POSTER_REV, SLOT_COUNT, THUMB_PREFIX, THUMB_SIZE } from "./config";
+import { ATLAS_SIZE, BG, POSTER_REV, SLOT_COUNT, THUMB_PREFIX, THUMB_SIZE, WALL_H, WALL_W } from "./config";
 import { buildFeed, type Control } from "./feed";
 import { blankPoster, composeAtlas } from "./images";
 import type { Source, SourceEvent } from "./source";
@@ -29,8 +29,6 @@ const GEN = 5;
 const FORBIDDEN = "zzTESTFORBIDDENzz";
 const CONTROL: Control = { min_board: 1, stop_below: 0, notice: "" };
 const CATS = [{ id: 6, name: "DJ", slug: "dj" }];
-const POSTER_W = 1024;
-const POSTER_H = 1448;
 
 type Fx = {
   feed: any; status: any; state: any; built: any;
@@ -140,7 +138,7 @@ async function makeFixture(posterA: Uint8Array, posterB: Uint8Array): Promise<Fx
   posters[0] = posterA;
   posters[5] = posterB;
   const atlas = await composeAtlas(posters);
-  const poster = new Uint8Array(await sharp({ create: { width: POSTER_W, height: POSTER_H, channels: 3, background: BG } }).png().toBuffer());
+  const poster = new Uint8Array(await sharp({ create: { width: WALL_W, height: WALL_H, channels: 3, background: BG } }).png().toBuffer());
   const p = Array.from({ length: SLOT_COUNT }, (_, n) => (n === 0 ? posterA : n === 5 ? posterB : BLANK));
   const status = {
     v: 1, ts: NOW, gen: GEN, disabled: false, events: 3, total: 3, truncated: false, shortened: 0, cut: 0,
@@ -354,6 +352,18 @@ describe("verifyOutput", { timeout: 60_000 }, () => {
     const c = clone(BASE);
     c.p[0] = new Uint8Array(await sharp(RED).png().toBuffer());
     await expectBad(c);
+  });
+
+  it("壁のポスターが、途中で切れた PNG・違う大きさ・JPEG・重すぎる", async () => {
+    await expectBad({ ...clone(BASE), poster: BASE.poster.subarray(0, Math.floor(BASE.poster.length / 2)) }, /^verify: poster-ja\.png is not a 1024x1448 PNG$/);
+    const small = new Uint8Array(await sharp({ create: { width: WALL_W, height: WALL_W, channels: 3, background: BG } }).png().toBuffer());
+    await expectBad({ ...clone(BASE), poster: small }, /^verify: poster-ja\.png is not a 1024x1448 PNG$/);
+    await expectBad({ ...clone(BASE), poster: await solidJpeg(WALL_W, WALL_H, [1, 2, 3]) }, /^verify: poster-ja\.png is not a 1024x1448 PNG$/);
+    const r = rng(13);
+    const raw = Buffer.alloc(WALL_W * WALL_H * 3);
+    for (let i = 0; i < raw.length; i++) raw[i] = Math.floor(r() * 256);
+    const heavy = new Uint8Array(await sharp(raw, { raw: { width: WALL_W, height: WALL_H, channels: 3 } }).png({ compressionLevel: 1 }).toBuffer());
+    await expectBad({ ...clone(BASE), poster: heavy }, /^verify: poster-ja\.png is larger than 1000000 bytes$/);
   });
 
   it("控えの sha が絵と違う・控えで絵を持つ席を feed.json が使っていない・gen が違う", async () => {

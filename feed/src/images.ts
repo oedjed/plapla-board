@@ -86,12 +86,12 @@ export async function composeAtlas(posters: (Uint8Array | null)[]): Promise<Uint
   throw new Error(`images: atlas is larger than ${MAX_IMAGE_BYTES} bytes even at the lowest quality`);
 }
 
-// JPEG として最後まで読めれば幅と高さ。読めなければ null
-export async function inspectJpeg(bytes: Uint8Array): Promise<{ w: number; h: number } | null> {
-  if (bytes.length < 3 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) return null;
+// その形式の絵として最後まで読めれば幅と高さ。読めなければ null
+async function inspect(bytes: Uint8Array, format: "jpeg" | "png", head: number[]): Promise<{ w: number; h: number } | null> {
+  if (!head.every((b, i) => bytes[i] === b)) return null;
   try {
     const meta = await sharp(bytes, { failOn: "warning" }).metadata();
-    if (meta.format !== "jpeg" || typeof meta.width !== "number" || typeof meta.height !== "number") return null;
+    if (meta.format !== format || typeof meta.width !== "number" || typeof meta.height !== "number") return null;
     // 頭だけでなく、中身も最後まで読めるか
     const { info } = await sharp(bytes, { failOn: "warning" }).raw().toBuffer({ resolveWithObject: true });
     if (info.width !== meta.width || info.height !== meta.height) return null;
@@ -99,6 +99,14 @@ export async function inspectJpeg(bytes: Uint8Array): Promise<{ w: number; h: nu
   } catch {
     return null;
   }
+}
+
+export async function inspectJpeg(bytes: Uint8Array): Promise<{ w: number; h: number } | null> {
+  return inspect(bytes, "jpeg", [0xff, 0xd8, 0xff]);
+}
+
+export async function inspectPng(bytes: Uint8Array): Promise<{ w: number; h: number } | null> {
+  return inspect(bytes, "png", [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 }
 
 // composeAtlas(posters) をもう一度作り、atlas と 1 バイトも違わなければ true（色の差の大きさでは見ない）

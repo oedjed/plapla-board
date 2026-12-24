@@ -6,6 +6,7 @@ import {
   MAX_EVENTS,
   MAX_FEED_BYTES,
   MAX_IMAGE_BYTES,
+  MAX_WALL_BYTES,
   POSTER_MAX_SIDE,
   POSTER_REV,
   SLOT_COOLDOWN_SEC,
@@ -13,7 +14,7 @@ import {
   WALL_H,
   WALL_W,
 } from "./config";
-import { atlasMatches, inspectJpeg } from "./images";
+import { atlasMatches, inspectJpeg, inspectPng } from "./images";
 import { parseBuiltEvents } from "./recheck";
 import { atlasVersion, eventKey, parseState, posterVersion, slotVersions, type HeldSlot, type Slot, type State } from "./state";
 
@@ -41,7 +42,6 @@ const MAX_NOTICE_CHARS = 120;
 const MAX_TITLE_CHARS = 300;
 const MAX_DESC_CHARS = 2000;
 const MAX_IT_CHARS = 50;
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 const EXPECTED_FILES = new Set([
   "index.html", "v1/feed.json", "v1/status.json", "v1/atlas.jpg", "v1/poster-ja.png",
@@ -205,13 +205,6 @@ function checkFeed(raw: unknown, ep: number): CheckedFeed {
   return { raw: f, ts: f.ts, gen: f.gen, av: f.av, events };
 }
 
-function pngSize(b: Uint8Array): { w: number; h: number } | null {
-  if (b.length < 24 || !PNG_SIGNATURE.every((x, i) => b[i] === x)) return null;
-  if (String.fromCharCode(b[12], b[13], b[14], b[15]) !== "IHDR") return null;
-  const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  return { w: view.getUint32(16), h: view.getUint32(20) };
-}
-
 export function verifyStateText(text: string): void {
   let raw: unknown;
   try {
@@ -327,7 +320,9 @@ export async function verifyOutput(
   if (status.truncated !== num("total") > MAX_EVENTS) fail("status.json truncated does not match total");
 
   // ⑨ ポスター
-  const size = pngSize(await read("v1/poster-ja.png"));
+  const poster = await read("v1/poster-ja.png");
+  if (poster.length > MAX_WALL_BYTES) fail(`poster-ja.png is larger than ${MAX_WALL_BYTES} bytes`);
+  const size = await inspectPng(poster);
   if (size === null || size.w !== WALL_W || size.h !== WALL_H) fail(`poster-ja.png is not a ${WALL_W}x${WALL_H} PNG`);
 
   return { stateSha: sha256Hex(stateBytes), eventsSha: sha256Hex(eventsBytes) };
