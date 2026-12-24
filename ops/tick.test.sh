@@ -18,7 +18,8 @@ check() { # check <説明> <実際> <期待>
 
 # 偽の gh。GitHub の決まり（住所・ref・inputs）に合わない頼み方は断る
 #   $CTL/runs.json … 一覧の返事／$CTL/fail.<list|tick|build> … はじめの何回を失敗させるか
-#   $CTL/asked … 受け付けた頼みを順に書く／$CTL/count.<…> … 呼ばれた回数
+#   $CTL/disabled … あれば、tick は無効（GitHub の断りの文を返す）
+#   $CTL/asked … 受け付けた頼みを順に書く／$CTL/count.<…> … 呼ばれた回数／$CTL/waits … build が通るまでに待った回数
 BIN="$T/bin"
 mkdir -p "$BIN"
 cat > "$BIN/gh" <<'GH'
@@ -51,6 +52,7 @@ case "$method $path" in
     emit < "$CTL/runs.json" ;;
   "POST repos/o/r/actions/workflows/tick.yml/dispatches")
     bump tick || { echo "fake gh: HTTP 500" >&2; exit 1; }
+    if [ -e "$CTL/disabled" ]; then echo "gh: Cannot trigger a 'workflow_dispatch' on a disabled workflow (HTTP 422)" >&2; exit 1; fi
     if [ "$ref" != main ] || [ -n "$extra" ] || { [ "$lane" != main ] && [ "$lane" != spare ]; }; then echo "bad tick ref=$ref lane=$lane $extra" >> "$CTL/asked"; exit 1; fi
     echo "tick $lane" >> "$CTL/asked"
     echo '{"workflow_run_id": 999}' | emit ;;
@@ -58,6 +60,7 @@ case "$method $path" in
     bump build || { echo "fake gh: HTTP 500" >&2; exit 1; }
     if [ "$ref" != main ] || [ -n "$extra" ] || [ -n "$lane" ]; then echo "bad build ref=$ref lane=$lane $extra" >> "$CTL/asked"; exit 1; fi
     echo "build" >> "$CTL/asked"
+    cat "$CTL/slept" 2>/dev/null | wc -l | tr -d ' ' > "$CTL/waits"
     echo '{"workflow_run_id": 998}' | emit ;;
   *) echo "fake gh: 知らない頼み方 $method $path" >&2; echo "bad $method $path" >> "$CTL/asked"; exit 1 ;;
 esac
@@ -90,6 +93,7 @@ run() { # run <組の名前…>  OUT・RC・ASKED・SLEPT を残す
   ASKED="$(paste -sd, "$CTL/asked" 2>/dev/null)"
 }
 calls() { cat "$CTL/count.$1" 2>/dev/null || echo 0; }
+slept() { cat "$CTL/slept" 2>/dev/null | awk '{ s += $1 } END { print s + 0 }'; }
 
 # ---- ふだん ----
 scene "main が 29 分待って起きた: 次の main と build を頼む"
@@ -188,6 +192,14 @@ run main
 check "頼んだ物" "$ASKED" "tick main,tick spare,build"
 check "終わり方" "$RC" 0
 
+scene "40 分より前に生まれた実行が 48 本ある（一覧はいつも過去の分で埋まっている）: ふだんどおり"
+many=("$(one $SELF 'tick main' in_progress $((29 * MIN)))" "$(one 490 'tick spare' waiting $((14 * MIN)))")
+for i in $(seq 1 48); do many+=("$(one $((400 + i)) 'tick main' completed $(((41 + 15 * i) * MIN)))"); done
+runs "${many[@]}"
+run main
+check "頼んだ物" "$ASKED" "tick main,build"
+check "終わり方" "$RC" 0
+
 # ---- 両方とも止まった時は、GitHub の定期の実行（revive）が起こす ----
 scene "revive: 両方とも居ない（始める時・両方とも止まった時）→ 両方と build をすぐ頼む"
 runs "$(one $SELF 'tick revive' in_progress 10)" "$(one 490 'tick main' completed $((200 * MIN)))"
@@ -226,7 +238,7 @@ echo 99 > "$CTL/fail.list"
 run main
 check "頼んだ物" "$ASKED" ""
 check "一覧を読んだ回数" "$(calls list)" 10
-check "待った秒の合計" "$(awk '{ s += $1 } END { print s }' "$CTL/slept")" 5110
+check "待った秒の合計" "$(slept)" 5110
 check "終わり方" "$RC" 1
 
 scene "一覧の形が違う: やり直さずに、何も頼まず失敗"
@@ -243,12 +255,32 @@ check "頼んだ物" "$ASKED" ""
 check "一覧を読んだ回数" "$(calls list)" 1
 check "終わり方" "$RC" 1
 
-scene "次の自分を頼めない: build は頼み、失敗で終わる"
-runs "$(one $SELF 'tick main' in_progress $((29 * MIN)))" "$(one 490 'tick spare' waiting $((14 * MIN)))"
+scene "次の main も spare も頼めないまま: build は待たずに頼み、合わせて約 85 分で失敗にする"
+runs "$(one $SELF 'tick main' in_progress $((29 * MIN)))"
 echo 99 > "$CTL/fail.tick"
 run main
 check "頼んだ物" "$ASKED" "build"
-check "頼んだ回数" "$(calls tick)" 10
+check "build を頼むまでに待った回数" "$(cat "$CTL/waits")" 0
+check "時計を頼んだ回数（2 つ × 10 回）" "$(calls tick)" 20
+check "build を頼んだ回数" "$(calls build)" 1
+check "待った秒の合計" "$(slept)" 5110
+check "終わり方" "$RC" 1
+
+scene "3 つのうち 1 つだけ 1 回断られた: その 1 つだけを頼み直す"
+runs "$(one $SELF 'tick main' in_progress $((29 * MIN)))"
+echo 1 > "$CTL/fail.tick"
+run main
+check "頼んだ物" "$ASKED" "tick spare,build,tick main"
+check "待った秒の合計" "$(slept)" 10
+check "終わり方" "$RC" 0
+
+scene "時計が無効にされている: やり直さずに、build だけ頼んで終わる"
+runs "$(one $SELF 'tick main' in_progress $((29 * MIN)))" "$(one 490 'tick spare' waiting $((14 * MIN)))"
+touch "$CTL/disabled"
+run main
+check "頼んだ物" "$ASKED" "build"
+check "時計を頼んだ回数" "$(calls tick)" 1
+check "待った秒の合計" "$(slept)" 0
 check "終わり方" "$RC" 1
 
 scene "build を 1 回断られて 2 回目で入った"

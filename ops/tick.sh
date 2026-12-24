@@ -30,17 +30,37 @@ fetch() {
   LIST="$(gh api -H 'X-GitHub-Api-Version: 2022-11-28' "repos/$GITHUB_REPOSITORY/actions/workflows/tick.yml/runs?per_page=50")"
 }
 
-ask() { # ask <仕事のファイル> [<組>]
-  local in=()
+ask() { # ask <仕事のファイル> [<組>]  0=頼めた／1=断られた／2=その仕事が無効にされている（やり直しても通らない）
+  local in=() err
   if [ -n "${2:-}" ]; then in=(-f "inputs[lane]=$2"); fi
-  gh api -X POST -H 'X-GitHub-Api-Version: 2022-11-28' \
-    "repos/$GITHUB_REPOSITORY/actions/workflows/$1/dispatches" -f ref=main ${in[@]+"${in[@]}"}
+  if err="$(gh api -X POST -H 'X-GitHub-Api-Version: 2022-11-28' \
+    "repos/$GITHUB_REPOSITORY/actions/workflows/$1/dispatches" -f ref=main ${in[@]+"${in[@]}"} 2>&1 > /dev/null)"; then return 0; fi
+  echo "$err"
+  case "$err" in *"disabled workflow"*) return 2 ;; *) return 1 ;; esac
 }
 
 BAD=0
+TODO=() # これから頼む物（「仕事のファイル 組」）
 need() {
   if [ "$1" = tick.yml ] && [ "$BORN" -gt "$LIMIT" ]; then echo "増えすぎているので頼まない: $*"; BAD=1; return; fi
-  if try ask "$@"; then echo "頼んだ: $*"; else echo "頼めなかった: $*"; BAD=1; fi
+  TODO+=("$*")
+}
+
+# 残っている物を 1 回ずつ頼み、断られた物だけを残す。残りが無ければ 0
+# （1 つずつ最後までやり直すと、時計を頼めない間、build が 85 分も後回しになる）
+send() {
+  local one left=()
+  for one in ${TODO[@]+"${TODO[@]}"}; do
+    # shellcheck disable=SC2086  # 「仕事のファイル」と「組」の 2 つの語に分けて渡す
+    ask $one
+    case $? in
+      0) echo "頼んだ: $one" ;;
+      2) echo "無効にされているので頼まない: $one"; BAD=1 ;;
+      *) left+=("$one") ;;
+    esac
+  done
+  TODO=(${left[@]+"${left[@]}"})
+  [ "${#TODO[@]}" -eq 0 ]
 }
 
 if ! try fetch; then echo "実行の一覧を読めない。何も頼まない"; exit 1; fi
@@ -67,4 +87,5 @@ fi
 if [ "$MAIN" -eq 0 ]; then need tick.yml main; fi
 if [ "$SPARE" -eq 0 ]; then need tick.yml spare; fi
 if [ "$LANE" = main ] || [ "$MAIN" -eq 0 ]; then need build.yml; fi
+if ! try send; then echo "頼めなかった: ${TODO[*]}"; BAD=1; fi
 exit "$BAD"

@@ -16,7 +16,7 @@ VRChat のワールドに置く「プラプラ掲示板」に配るデータの�
 - **手で 1 回動かす**: Actions → build → Run workflow（`first_run` は false のまま）。
 - **時計（`tick.yml`）**: 環境 `tick` の待ち時間（30 分）を待って起きた実行が、`build.yml` と次の自分を頼んで続きます。待つ間は機械を使いません。`main` と、`main` が止まったら起こす `spare` の 2 つが回ります。
   - 始める: Actions → tick → Run workflow（`lane` は `revive` のまま）。
-  - 時計だけを止める: Actions → tick → Disable workflow。待っている実行は、最後に 1 回だけ `build.yml` を頼んで終わります。もう一度使う時は Enable workflow の後、「始める」と同じ。
+  - 時計だけを止める: Actions → tick → Disable workflow。待っている 2 つの実行は、起きた時に 1 回ずつ `build.yml` を頼み、次の自分を頼めないので赤（失敗）で終わります（すぐ止めたい時は、その 2 つを Cancel workflow）。もう一度使う時は Enable workflow の後、「始める」と同じ。
   - 両方とも止まった時は、定期の実行（`revive`）が起こします（数時間かかる事があります）。
   - 環境 `tick` の待ち時間を消さない。消えると、時計は「待ち時間が効いていない」と出して、何も頼まずに止まります。
 - **止める**: Actions → set-mode → Run workflow で `mode` に `stopped` を選ぶ（GitHub のスマホの画面からもできます）。`set-mode.yml` が main の `mode.txt` を書き換え、`stop.yml` を動かし、Pages に止めた物が出たのを確かめるまでが 1 回の切り替えです。
